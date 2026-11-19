@@ -14,6 +14,7 @@ struct Simplification {
     var letters: [String]   // in the order they are first met, which is the order they are written in
     var terms: [Term]       // with like terms collected, in the order each is first met
     var multiplied = false  // a sum raised to a power, or sums multiplied, which are written out
+    var counted = false     // a C or a P with letters in it, written out by its definition
 
     // MARK: Reading
 
@@ -37,9 +38,18 @@ struct Simplification {
             if case .letter(let s) = token, !letters.contains(s), !constants.contains(s) { letters.append(s) }
         }
         var state = Parser.State(tokens: tokens, unknown: "", constants: constants, bound: letters)
-        guard !letters.isEmpty, let expr = try? state.expression(), state.at == tokens.count,
-              let terms = collected(expr) else { return nil }
+        guard !letters.isEmpty, let expr = try? state.expression(), state.at == tokens.count else { return nil }
+        // C(n, 2) and P(n, 3) with letters in them are written out by their definitions first, and
+        // that is what they are typed for; C(n, r) by itself is its formula (Counting.swift).
+        let choices = expr.choices
+        let written = choices.contains(where: \.isWritten) ? expr.writingOutChoices() : nil
+        guard let terms = collected(written ?? expr) else { return nil }
         var result = Simplification(expr: expr, letters: letters, terms: terms)
+        result.counted = written != nil || result.lone != nil
+        if result.counted {
+            result.terms = sorted(terms, letters)
+            return result
+        }
         // A sine or a cosine among them is the trigonometric identities' to tidy, where they can:
         // 3sin²x + 3cos²x is 3, not 3(sin²x + cos²x).
         if !always, result.names.contains(where: { name in ["sin", "cos", "tan", "sec", "csc", "cot"].contains { name.hasPrefix($0) } }),
@@ -47,15 +57,33 @@ struct Simplification {
         // (a+b)^2 and (x+1)(x−1) are multiplied out: that is what they are typed for.
         if multipliesSums(expr) || always, terms.count >= 1 {
             result.multiplied = multipliesSums(expr)
-            result.terms = terms.sorted { a, b in
-                let (da, db) = (a.powers.values.reduce(0, +), b.powers.values.reduce(0, +))
-                if da != db { return da > db }
-                for letter in letters where a.powers[letter] != b.powers[letter] { return (a.powers[letter] ?? 0) > (b.powers[letter] ?? 0) }
-                return false
-            }
+            result.terms = sorted(terms, letters)
             return result
         }
         return result.isSimpler ? result : nil
+    }
+
+    // The highest powers first, and among them the letters in the order they came.
+    private static func sorted(_ terms: [Term], _ letters: [String]) -> [Term] {
+        terms.sorted { a, b in
+            let (da, db) = (a.powers.values.reduce(0, +), b.powers.values.reduce(0, +))
+            if da != db { return da > db }
+            for letter in letters where a.powers[letter] != b.powers[letter] { return (a.powers[letter] ?? 0) > (b.powers[letter] ?? 0) }
+            return false
+        }
+    }
+
+    // The one C or P that is the whole of it, with a letter in it: C(n, 2), P(r, r + 1).
+    var lone: Choice? {
+        guard case .op(let o, let a, let b) = expr, o == "⒞" || o == "⒫", a.mentionsLetter || b.mentionsLetter else { return nil }
+        return Choice(combination: o == "⒞", top: a, bottom: b)
+    }
+
+    // The letters that must be whole numbers, nought or more, for what is written out to hold:
+    // those of C(r, r + 1) and of C(n, r), but not of C(n, 2), which holds for any n.
+    private var counting: [String] {
+        let whole = (lone.map { [$0] } ?? expr.choices.filter(\.isWritten)).filter(\.needsWhole)
+        return letters.filter { letter in whole.contains { Grouped.mentions($0.top, [letter]) || Grouped.mentions($0.bottom, [letter]) } }
     }
 
     // A sum to a power, nought and one included (which have little to write out), or two sums multiplied.
@@ -294,12 +322,16 @@ struct Simplification {
     }
 
     // The whole of it tidied: x(b + c), 5x, 2(x + 2).
+    // C(n, 2) by itself as the product its definition gives, n(n − 1)/2.
     var result: Math {
-        guard let factor, !multiplied else { return math(terms) }
+        if counted, let lone { return typeset(lone.written(factorials: false), "") }
+        guard let factor, !multiplied, !counted else { return math(terms) }
         return row(math(factor), t("("), math(inside(factor)), t(")"))
     }
 
-    var solution: Solution { Solution(exact: "= " + result.plain, approx: nil) }
+    var solution: Solution {
+        Solution(exact: "= " + result.plain, approx: counted && !counting.isEmpty ? "for \(counting.joined(separator: ", ")) ∈ ℕ" : nil)
+    }
 
     // (a + b)ⁿ = Σ C(n, k) aⁿ⁻ᵏ bᵏ: the coefficients C(n, 0) … C(n, n), the terms with a and b
     // written in (the first three, …, and the last, where there are more than seven), and the
@@ -360,6 +392,22 @@ struct Simplification {
         // term written with its coefficient, and then each worked out.
         if let steps = binomialSteps {
             d.steps = steps
+            return d
+        }
+        // C(n, 2) by its formula, and multiplied out; a C or a P among other things written out
+        // with the rest, and the like terms collected.
+        if counted {
+            let sum = math(terms)
+            if let lone {
+                d.steps = lone.steps("")
+                if terms.count >= 2 { d.steps.append(Step(label: "Multiplying out", math: row(t("= "), sum))) }
+            } else {
+                d.steps = [Step(label: "Applying the formula", math: row(t("= "), typeset(expr.writingOutChoices(factorials: true), "")))]
+                let worked = row(t("= "), typeset(expr.writingOutChoices(), ""))
+                if worked.plain != d.steps[0].math?.plain { d.steps.append(Step(label: "Evaluating the factorial", math: worked)) }
+                if sum.plain != worked.plain.dropFirst(2) { d.steps.append(Step(label: "Multiplying out and collecting like terms", math: row(t("= "), sum))) }
+            }
+            if !counting.isEmpty { d.note = "Here \(counting.joined(separator: ", ")) ∈ ℕ." }
             return d
         }
         let sum = math(terms)

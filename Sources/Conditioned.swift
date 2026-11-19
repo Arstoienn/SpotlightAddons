@@ -98,7 +98,7 @@ struct Conditioned {
     // The expression as it is printed, its letters as letters.
     private func typesetted(_ expression: String) -> Math {
         guard let tokens = try? Parser.tokenize(expression) else { return t(expression) }
-        let letters = tokens.reduce(into: [String]()) { if case .letter(let l) = $1, !$0.contains(l) { $0.append(l) } }
+        let letters = tokens.reduce(into: [String]()) { if case .letter(let l) = $1, !$0.contains(l) { $0.append(l) }; if case .marked(let l) = $1, !$0.contains(l) { $0.append(l) } }
         var state = Parser.State(tokens: tokens, unknown: "", bound: letters)
         guard let expr = try? state.expression(), state.at == tokens.count else { return t(expression) }
         return typeset(expr, "")

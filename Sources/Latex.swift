@@ -603,6 +603,12 @@ extension Prose {
         // 5C2 and 5P2: the ways of choosing, and of arranging.
         replace("(?<![A-Za-z0-9.])([0-9]+)\\s*C\\s*([0-9]+)(?![A-Za-z0-9.])", "($1)⒞($2)")
         replace("(?<![A-Za-z0-9.])([0-9]+)\\s*P\\s*([0-9]+)(?![A-Za-z0-9.])", "($1)⒫($2)")
+        // nC2, nCr and 10Cr, as ⁿC₂ is written on paper, and nPr: a letter on one side at least, with
+        // nothing between. Not kPa or hPa, which are pressures, nor mCi, an activity.
+        replace("(?<![A-Za-z0-9.])([a-z])C([0-9]+|[a-hj-z])(?![A-Za-z0-9.(])", "($1)⒞($2)")
+        replace("(?<![A-Za-z0-9.])([0-9]+)C([a-z])(?![A-Za-z0-9.(])", "($1)⒞($2)")
+        replace("(?<![A-Za-z0-9.])([a-z])P([0-9]+|[b-z])(?![A-Za-z0-9.(])", "($1)⒫($2)")
+        replace("(?<![A-Za-z0-9.])([0-9]+)P([a-z])(?![A-Za-z0-9.(])", "($1)⒫($2)")
         // Functions of two numbers, written between their brackets; the reciprocal functions as
         // one over the one they are.
         // Two matrices side by side are multiplied: [[1,2],[3,4]][[0,1],[1,0]].
@@ -618,8 +624,15 @@ extension Prose {
         for (name, symbol) in [("nCr", "⒞"), ("comb", "⒞"), ("binom", "⒞"), ("nPr", "⒫"), ("perm", "⒫"), ("round", "⌖"), ("log", "⒧"), ("atan2", "⒜")] {
             rewrite(&s, name) { $0.count == 2 ? "((\($0[0]))\(symbol)(\($0[1])))" : nil }
         }
-        for (name, symbol) in [("C", "⒞"), ("P", "⒫")] {
-            rewrite(&s, name, caseSensitive: true) { $0.count == 2 && $0.allSatisfy({ $0.range(of: "^[0-9]+$", options: .regularExpression) != nil }) ? "((\($0[0]))\(symbol)(\($0[1])))" : nil }
+        // C(5, 2), c(r, r + 1), P(n, 3) and p(n, r): a C or a P of either case with two numbers in
+        // its brackets chooses or arranges, whatever the numbers are. Not p(x, y) = …, which names a
+        // function of two letters, nor P(X = 2) or P(A ∩ B), which are probabilities.
+        let defines = s.range(of: "^\\s*[CcPp]\\s*\\(\\s*([A-Za-z])\\s*,\\s*(?!\\1\\s*\\))[A-Za-z]\\s*\\)\\s*=(?!=)", options: .regularExpression) != nil
+        for (name, symbol) in [("C", "⒞"), ("P", "⒫")] where !defines {
+            rewrite(&s, name, afterNumber: true) { arguments in
+                guard arguments.count == 2, arguments.allSatisfy({ !$0.trimmingCharacters(in: .whitespaces).isEmpty && !$0.contains(where: { "=<>≤≥|∩∪".contains($0) }) }) else { return nil }
+                return "((\(arguments[0]))\(symbol)(\(arguments[1])))"
+            }
         }
         rewrite(&s, "mod") { $0.count == 2 ? "((\($0[0]))%(\($0[1])))" : nil }
         // =2+2, and 2+2= or 2+2=? : the answer asked for. Not x=? , which names a letter.
@@ -637,12 +650,16 @@ extension Prose {
 extension Prose {
     // name(a, b, …) with each call, the innermost first, put in the form the closure gives for its
     // arguments; left as it is where the closure gives nothing.
-    static func rewrite(_ s: inout String, _ name: String, caseSensitive: Bool = false, _ make: ([String]) -> String?) {
-        var limit = s.count
-        let options: String.CompareOptions = caseSensitive ? [.regularExpression, .backwards] : [.regularExpression, .backwards, .caseInsensitive]
-        while let found = s.range(of: "(?<![A-Za-z0-9_])\(name)\\(", options: options,
-                                  range: s.startIndex..<s.index(s.startIndex, offsetBy: limit)) {
-            limit = s.distance(from: s.startIndex, to: found.lowerBound)
+    // The calls are taken from the last to the first, so that one inside another is done before it,
+    // and every one is done: max(1, 2) + max(3, 4) as well as max(1, 2). (A regular expression
+    // searched backwards finds the first, not the last, which left all but one as typed.) A number
+    // may stand before a call where `afterNumber` is set: 3C(n, 2) is 3 times C(n, 2).
+    static func rewrite(_ s: inout String, _ name: String, caseSensitive: Bool = false, afterNumber: Bool = false, _ make: ([String]) -> String?) {
+        let pattern = (afterNumber ? "(?<![A-Za-z_])" : "(?<![A-Za-z0-9_])") + NSRegularExpression.escapedPattern(for: name) + "\\("
+        let regex = try! NSRegularExpression(pattern: pattern, options: caseSensitive ? [] : [.caseInsensitive])
+        var limit = (s as NSString).length   // in UTF-16, which what is before a replacement keeps
+        while let last = regex.matches(in: s, range: NSRange(location: 0, length: limit)).last, let found = Range(last.range, in: s) {
+            limit = last.range.location
             var depth = 1, arguments: [String] = [], current = "", i = found.upperBound
             while i < s.endIndex, depth > 0 {
                 let c = s[i]

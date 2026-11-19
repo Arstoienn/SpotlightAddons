@@ -34,6 +34,10 @@ struct LinearSystem {
 
         let all = tokenized.flatMap { $0 }
         var letters = Set(all.compactMap { if case .letter(let s) = $0 { s } else { nil } }).subtracting(Parser.indices(all))
+        // A letter marked with ! among several equations is the constant it names, x = !c·f, f = 2,
+        // and nowhere the letter as well.
+        let marked = Set(all.compactMap { if case .marked(let s) = $0 { s } else { nil } })
+        guard marked.isDisjoint(with: letters), marked.allSatisfy({ Constants.known($0) != nil }) else { return nil }
         if letters.count > 1 { letters.remove("e") }
         // Where there are more letters than equations, g and c are the constants they name, as
         // they are with one equation: 5.05 = 1.6f, f = 1.3g cos(25°)μ is in f and μ. In
@@ -44,6 +48,7 @@ struct LinearSystem {
             if constants.count == letters.count { constants = [] }
             letters.subtract(constants)
         }
+        constants.formUnion(marked)
         guard !letters.isEmpty, letters.count <= 4 else { return nil }
         let variables = letters.sorted()
 

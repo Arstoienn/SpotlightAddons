@@ -513,7 +513,8 @@ x = y/(77b)
 \frac{1}{7b}=\frac{11x}{y}, y=?
 y = 77bx
 x+y=3
-x = 3 − y
+Straight line with gradient −1 and y-intercept 3
+x-intercept 3; y-intercept 3
 ax+bx=c
 x = c/(a + b)
 F=ma, a=?
@@ -696,7 +697,6 @@ x = 30
 Taking ans_2 = 3
 ans3
 degrees
-numberFacts
 constant.g
 A value is required for x or g.
 constant.c
@@ -993,8 +993,8 @@ x³ − 6x² + 11x − 6 = 0
 x³ = 2
 x³ − (2) = 0
 x³ − 2 = 0
-Solving numerically
-This polynomial of degree 3 is not readily factorised; its real roots are therefore determined numerically.
+Isolating x³
+Taking the cube root
 sin(n rad)=1
 sin(n) = 1
 Stating the general solution
@@ -1085,6 +1085,7 @@ x = 10²
 Squaring both sides
 x = 3²
 x² + sin(x) = 1
+Solving numerically
 x² + sin(x) − 1 = 0
 sin(x°) = 0.5
 x = 30° + 360°k or x = 150° + 360°k, k ∈ ℤ
@@ -1408,6 +1409,7 @@ not (1=1 and 2=3) or 4=5
 2 and 3
 salt and pepper
 x or y
+Q = Σm(1, 2, 3)
 x=2 && 3=3
 ls
 In /bin, shown in Finder
@@ -2004,7 +2006,27 @@ A value is required for a or b.
 5.05=f*1.6, f=N*mu
 A value is required for N or μ.
 s=ut+1/2at^2, u=0
-Values are required for two of s, t and a.
+s = t²a/2
+Taking u = 0
+y=mx+c,m=2,c=21
+y = 2x + 21
+Taking m = 2, c = 21
+y=mx+c, m=1/2, c=-3
+y = x/2 − 3
+Taking m = 1/2, c = −3
+v=u+at, u=2, a=3
+v = 3t + 2
+Taking u = 2, a = 3
+a=F/m, F=10
+a = 10/m
+Taking F = 10
+y=ax^2+bx+c, a=1, b=-3, c=2
+y = x² − 3x + 2
+Taking a = 1, b = −3, c = 2
+y=mx+c,m=2,c=21,x=3
+y = 27
+Taking m = 2, c = 21, x = 3
+mgh=1/2mv^2, m=2
 x+y+z, z=1
 = x + y + 1
 Taking z = 1
@@ -2156,10 +2178,11 @@ series(cos(x), x, 6)
 T_6(x) = 1 − x²/2 + x⁴/24 − x⁶/720
 The Taylor polynomial of degree 6 about x = 0
 f_s=f*v/(v-u_s),f=440,v=340,u_s=20
-f_s = 467.5
+f_s = 935/2
+≈ 467.5
 mean([1,2,3],[2,1,1])
-= 1.75
 = 7/4
+≈ 1.75
 euler(x+y, 0, 1, 0.1, 3)
 y(0.3) = 1.362
 By Euler's method, in 3 steps of h = 0.1
@@ -2167,6 +2190,97 @@ sin(A+B)=sin(A)*cos(B)+cos(A)*sin(B)
 A, B ∈ ℝ
 An identity: the two sides are equal for every A and B.
 cos(A-B)=cos(A)*cos(B)+sin(A)*sin(B)
+#FF5733
+rgb(255, 87, 51)
+#FF5733, near tomato
+hsl(10.6, 100%, 60%), near tomato
+hsb(10.6, 80%, 100%)
+rgb(255, 87, 51), near tomato
+cmyk(0%, 66%, 80%, 0%)
+#FF5733 to hsl
+hsl(10.6, 100%, 60%)
+colour tomato
+#FF6347
+rgb(255, 99, 71), which is tomato
+red + blue
+#FF00FF
+rgb(255, 0, 255), which is fuchsia or magenta
+#FFFFFF - #FF0000
+#00FFFF
+rgb(0, 255, 255), which is aqua or cyan
+mix(#FF0000, #0000FF)
+#800080
+50% and 50% mixed: rgb(128, 0, 128), which is purple
+gradient(#FF0000, #0000FF, 5)
+#FF0000, #BF0040, #800080, #4000BF, #0000FF
+5 colours, evenly from #FF0000 to #0000FF
+deltaE(#FF0000, #FE0000)
+ΔE = 0.38
+Not perceptible to the eye
+contrast(#FFFFFF, #767676)
+4.54 : 1
+Contrast ratio. Meets AA for all text, and AAA for large text.
+rgb(300, 0, 0)
+Not a colour
+Each channel of rgb( ) is from 0 to 255.
+red
+#FF0000
+rgb(255, 0, 0), which is red
+red / 2
+#800000
+rgb(128, 0, 0), which is maroon
+red * blue
+#000000
+rgb(0, 0, 0), which is black
+(red + blue) / 2
+rgb(128, 0, 128), which is purple
+red / blue
+Dividing by a colour has no meaning in light, and a channel of 0 would be division by nought.
+#FF0000 + 2
+A number cannot be added to or taken from a colour; multiply or divide it instead: red × 2.
+color(display-p3 1 0 0)
+xyY(0.6800, 0.3200, 0.2290); outside sRGB, within Display P3, so the hex is the nearest sRGB can show
+#FF5733 to xyy
+xyY(0.5671, 0.3550, 0.2832)
+2*3
+tan + 1
+s0 = a0 xor b0, c1 = a0 and b0, s1 = a1 xor b1 xor c1, Cout = (a1 and b1) or (c1 and (a1 xor b1))
+a_1, a_0, b_1, b_0 → s_0, c_1, s_1, Cout
+7 gates; a truth table of 16 rows
+\begin{aligned} s_0 &= a_0\oplus b_0\\ c_1 &= a_0\land b_0\\ s_1 &= a_1\oplus b_1\oplus c_1\\ C_{\text{out}} &= (a_1\land b_1)\lor (c_1\land(a_1\oplus b_1)) \end{aligned}
+a_1, a_0, b_1, b_0 → s_0, c_1, s_1, C_out
+A and B
+Q = Σm(3)
+True in 1 of 4 rows; simplest, A ∧ B
+A xor B
+Q = Σm(1, 2)
+True in 2 of 4 rows; simplest, (¬A ∧ B) ∨ (A ∧ ¬B)
+p implies q
+Q = Σm(0, 1, 3)
+True in 3 of 4 rows; simplest, ¬p ∨ q
+A \land \overline{B}
+Q = Σm(2)
+True in 1 of 4 rows; simplest, A ∧ ¬B
+truth table A'B + AB'
+A or not A
+Always 1
+A tautology: true in all 2 rows.
+not (A and B) = not A or not B
+The two sides agree in all 4 rows: they are equivalent.
+A and B = A or B
+They differ where A = 0, B = 1.
+1 and 0
+me or you
+b0' = b0 xor M, b1' = b1 xor M, s0 = a0 xor b0' xor M, c1 = (a0 and b0') or (M and (a0 xor b0')), s1 = a1 xor b1' xor c1, Cout = (a1 and b1') or (c1 and (a1 xor b1'))
+a_1, a_0, b_1, b_0, M → b′_0, b′_1, s_0, c_1, s_1, Cout
+12 gates; a truth table of 32 rows
+\begin{aligned}b'_0 &= b_0\oplus M\\ s_0 &= a_0\oplus b'_0\oplus M\end{aligned}
+a_0, b_0, M → b′_0, s_0
+3 gates; a truth table of 8 rows
+a_1, a_0, b_1, b_0 → A>B, A=B, A<B
+13 gates; a truth table of 16 rows
+F=m!a
+3 + 1 = 4 is True; 3 = 1 is False.
 \lim_{x\to0}\frac{\sin(ax)-a\sin(x)}{x^3}
 = a/6 − a³/6
 limit((1-cos(ax))/x^2, x, 0)
@@ -2575,6 +2689,9 @@ manual refresh did not bypass cooldown
 failed refresh discarded saved rates or hid the error
 retry after a failure did not recover
 all passed
+y = x^2
+f(x) = sin x
+x^2 + y^2 = 5
 expand
 factor
 derivative
@@ -2584,6 +2701,10 @@ limit
 ||
 not
 clip
+@
+@ escape_velocity(earth)
+@ orbital_period(1 AU, sun)
+@ wien_peak(5778 K)
 2+3*4
 5 x 5
 5×5
@@ -2631,9 +2752,20 @@ abs(-5)
 \lvert x \rvert
 \max(3,5,9)
 \operatorname{lcm}(4,6)
+C(5,2)
+c(5,2)
 comb(5,2)
 5P2
+p(5,2)
 nCr(8,3)(2x)^3
+C(n,2)
+nC2
+P(n,3)
+c(r,r+1)
+P(n,n)
+C(n,r)
+C(n+1,2)+C(n,2)
+\binom{n}{2}
 bor(12,10)
 0b1010
 ln(e)
@@ -2672,6 +2804,9 @@ calculate 5*5
 ans1
 ans2
 log(n)=2
+nCr(n,2)=10
+C(n,3)=C(n,2)
+nCr(10,r)=45
 x^{2}-5x+6=0
 2sin(3x+1)=1
 \sin x=\frac12
@@ -2757,6 +2892,28 @@ vmatrix
 ^{-1}
 ^T
 \left\| v \right\|
+#f53
+rgb(255 87 51 / 50%)
+hsl(11, 100%, 60%)
+hsb( )
+cmyk( )
+color(rec2020 0 1 0)
+lab( )
+lch( )
+oklab( )
+oklch(70% 0.3 150)
+xyY(0.17, 0.75, 0.4)
+tomato in cmyk
+#FF5733 to oklch
+#FF00FF to name
+#FF0000 + #0000FF
+white - red
+red * 2
+mix(a, b, 25%)
+mix( )
+gradient(a, b, 5)
+interpolate(a, b, 25%)
+deltaE(a, b)
 5 km in mi
 72 kg to lb
 60 mph to km/h
@@ -2825,6 +2982,9 @@ epsilon
 !
 !k_e
 9e16=c^2
+E=!h*5e14
+!h=0.5g*3^2
+x=!c*f, f=2
 2n
 2(x+1)
 sin 2x
@@ -2875,6 +3035,43 @@ not (1=1 and 2=3)
 \land
 \lor
 \lnot
+A and not B or C
+∧
+\wedge
+·
+AB
+∨
+\vee
+xor
+⊕
+\oplus
+¬
+\neg
+\overline{ }
+A'
+nand
+nor
+xnor
+↑
+↓
+⊙
+implies
+→
+\implies
+iff
+↔
+\iff
+a0
+a_0
+'
+truth table
+b0' = b0 xor M
+b'_0 &= b_0\oplus M
+b0'
+&=
+A>B &= …
+A=B &= …
+\\
 1 − √2
 SHA1
 SHA384
@@ -2886,6 +3083,20 @@ sha256("hello", binary)
 \,
 \;
 \quad
+Resources/Astronomy/methods.json
+escape vel
+schw
+gravity
+blackbody
+earth escape speed
+./setup-astronomy.sh
+build/
+./build.sh --no-install
+build/Spotlight Add-ons.app
+./build.sh
+./test.sh
+./test.sh --visual
+build/astronomy-previews/
 \left
 \right
 (n(n-1))/2*(2x)^2, n=1/4

@@ -145,7 +145,7 @@ struct Given {
     private static func written(_ equation: String, header: Bool = false) -> Math {
         if !equation.contains("="), let tokens = try? Parser.tokenize(equation) {
             var letters: [String] = []
-            for token in tokens { if case .letter(let s) = token, !letters.contains(s) { letters.append(s) } }
+            for token in tokens { if case .letter(let s) = token, !letters.contains(s) { letters.append(s) }; if case .marked(let s) = token, !letters.contains(s) { letters.append(s) } }
             var state = Parser.State(tokens: tokens, unknown: "", bound: letters)
             if let e = try? state.expression(), state.at == tokens.count { return header ? typeset(e, "") : row(t("= "), typeset(e, "")) }
         }
@@ -157,7 +157,7 @@ struct Given {
     private static func read(_ equation: String) -> (Expr, Expr)? {
         guard let tokens = try? Parser.tokenize(equation) else { return nil }
         var letters: [String] = []
-        for token in tokens { if case .letter(let s) = token, !letters.contains(s) { letters.append(s) } }
+        for token in tokens { if case .letter(let s) = token, !letters.contains(s) { letters.append(s) }; if case .marked(let s) = token, !letters.contains(s) { letters.append(s) } }
         var state = Parser.State(tokens: tokens, unknown: "", bound: letters)
         guard let left = try? state.expression(), state.take("="), let right = try? state.expression(), state.at == tokens.count else { return nil }
         return (left, right)
@@ -313,7 +313,7 @@ struct Given {
     private static func angles(in equation: String) -> Set<String> {
         guard let tokens = try? Parser.tokenize(equation) else { return [] }
         var letters: [String] = []
-        for token in tokens { if case .letter(let s) = token, !letters.contains(s) { letters.append(s) } }
+        for token in tokens { if case .letter(let s) = token, !letters.contains(s) { letters.append(s) }; if case .marked(let s) = token, !letters.contains(s) { letters.append(s) } }
         var state = Parser.State(tokens: tokens, unknown: "", bound: letters)
         guard let left = try? state.expression(), state.take("="), let right = try? state.expression() else { return [] }
         func inside(_ e: Expr, _ angle: Bool) -> Set<String> {

@@ -23,6 +23,8 @@ enum Solver {
         if asTyped, case .num = equation.left, case .unknown = equation.right { return nil }
         // A part beyond what can be held, 3⁷⁰⁰ in cos(x/3⁷⁰⁰) = 1, would be worked as 0 or infinity.
         if let lost = equation.left.lostPart ?? equation.right.lostPart { return lost.unsolved(name) }
+        // The unknown in a C or a P: C(n, 2) = 10 is n = 5, and C(10, r) = 45 is r = 2, 8 (Counting.swift).
+        if let counting = CountingEquation(equation) { return counting.solution }
         // With a physical constant in it the answer is a decimal, the constant being only a few
         // figures itself, and the card says what was taken for it when it has the room.
         let constants = equation.constants
@@ -712,6 +714,22 @@ enum Constants {
 
     static let units = ["g": "m s⁻²", "G": "N m² kg⁻²", "c": "m s⁻¹"]
 
+    // Constants whose letter is far more often something else, h a height: each is the constant
+    // only where it is marked, !h = 0.5g·3², and otherwise the letter it was.
+    static let onlyMarked: [(name: String, title: String, booklet: (value: Double, text: String), precise: (value: Double, text: String))] = [
+        ("h", "Planck constant", (6.63e-34, "6.63×10⁻³⁴ J s"), (6.62607015e-34, "6.62607015×10⁻³⁴ J s")),
+    ]
+
+    // A constant by its name, those only marked among them; one the settings has takes the name first.
+    static func known(_ name: String) -> (value: Double, text: String)? {
+        if let found = all[name] { return found }
+        guard let row = onlyMarked.first(where: { $0.name == name }) else { return nil }
+        return Options.precise ? row.precise : row.booklet
+    }
+
+    // Every name a ! can mark.
+    static var markable: [String] { Array(Set(all.keys).union(onlyMarked.map(\.name))) }
+
     // The values each is usually given, to be chosen in the settings rather than typed.
     static let presets: [String: [(value: Double, label: String)]] = [
         "g": [(10, "rounded"), (9.8, "two figures"), (9.81, "three figures"), (9.80665, "standard gravity")],
@@ -798,7 +816,7 @@ enum Constants {
     // "g = 9.8 m s⁻², c = 3.00×10⁸ m s⁻¹", for the card and the working to say what was used.
     // ans and clip are said the same way, with the number each stands for.
     static func values(_ names: [String]) -> String {
-        names.compactMap { name in (all[name]?.text ?? Memory.value(name).map(decimal)).map { "\(name) = \($0)" } }.joined(separator: ", ")
+        names.compactMap { name in (known(name)?.text ?? Memory.value(name).map(decimal)).map { "\(name) = \($0)" } }.joined(separator: ", ")
     }
 }
 
@@ -889,9 +907,10 @@ enum Parser {
     // constant are that constant, so the h of h = 0.5g·3² is the unknown; and where they all do,
     // as in 2c = g, the unknown is the one standing alone on its side.
     //
-    // A letter marked with ! is read the other way round from that. In 9e16 = !c^2, c would
-    // have been the unknown and is the speed of light; in c = 2·!g, g would have been 9.8 and
-    // is the unknown, which leaves c to be the constant.
+    // A letter marked with ! is read the other way round from that, and that letter alone. In
+    // 9e16 = !c^2, c would have been the unknown and is the speed of light; in c = 2·!g, g would
+    // have been 9.8 and is the unknown, which leaves c to be the constant. A constant only marked,
+    // h the Planck constant, changes no other letter: !h = 0.5g·3² is a statement to judge.
     static func roles(_ tokens: [Token]) -> (unknown: String?, constants: Set<String>)? {
         var letters: Set<String> = [], marked: Set<String> = []
         for token in tokens {
@@ -917,7 +936,16 @@ enum Parser {
         guard !marked.isEmpty else { return unmarked(letters) }
 
         let usual = unmarked(letters)
-        let nowUnknown = marked.filter { usual?.unknown != $0 }, nowConstant = marked.subtracting(nowUnknown)
+        // The unknown marked, where it is a constant only marked: it is that constant, and the rest
+        // stay as they were, so that with no unknown left the statement is one to judge. In
+        // !h = 0.5g·3², g is 9.8 as it was; in !c = 2g, c was the unknown only for standing alone,
+        // and g is the unknown in its place.
+        if let usual, let unknown = usual.unknown, marked == [unknown], Constants.all[unknown] == nil {
+            return (nil, usual.constants.union(marked))
+        }
+        // A letter that would have been a constant is the unknown; any other, h among them, is the constant.
+        let wasConstant = { (l: String) in usual.map { $0.unknown != l } ?? (Constants.all[l] != nil) }
+        let nowUnknown = marked.filter(wasConstant), nowConstant = marked.subtracting(nowUnknown)
         if let unknown = nowUnknown.first {
             let others = letters.subtracting([unknown, "e"])
             guard nowUnknown.count == 1, others.allSatisfy({ Constants.all[$0] != nil }) else { return nil }
@@ -1066,7 +1094,7 @@ enum Parser {
     // mu_0 for μ_0. The longest there is, so that !k_e is not k.
     static func markedConstant(_ rest: Substring) -> (name: String, length: Int)? {
         var best: (name: String, length: Int)?
-        for name in Constants.all.keys {
+        for name in Constants.markable {
             var spellings = [name]
             if let (word, symbol) = Greek.names.first(where: { name.hasPrefix($0.value) }) { spellings.append(word + name.dropFirst(symbol.count)) }
             for spelling in spellings where rest.hasPrefix(spelling) && spelling.count > (best?.length ?? 0) {
@@ -1257,7 +1285,7 @@ enum Parser {
             case .named(let name, let v): return .constant(name, v)
             case .letter(let s), .marked(let s):
                 if bound.contains(s) { return .index(s) }
-                if constants.contains(s), let known = Constants.all[s] { return .constant(s, known.value) }
+                if constants.contains(s), let known = Constants.known(s) { return .constant(s, known.value) }
                 return .unknown
             // sum(k, from, to, term), and prod the same.
             case .function(let f) where f == "sum" || f == "prod":
@@ -1452,8 +1480,11 @@ func solvePolynomial(_ p: Poly, _ name: String, exact: Bool = true) -> Solution 
         // Roots that are all simple fractions, a⁵(4a − 8/7) = 0, written as fractions: a = 0, 2/7.
         let roots = realRoots(p).sorted()
         if exact, !roots.isEmpty {
+            // Near a fraction as against the roots' own size: 2.2×10⁻¹⁴ is not 0, though a root
+            // at 0 found as 10⁻¹⁷ beside one at 3 is.
+            let size = roots.map(abs).max() ?? 0
             let fractions = roots.compactMap { r -> (Int, Int)? in
-                guard let (n, d) = rational(r), d <= 1000, abs(Double(n) / Double(d) - r) <= 1e-9 * max(1, abs(r)) else { return nil }
+                guard let (n, d) = rational(r), d <= 1000, abs(Double(n) / Double(d) - r) <= 1e-9 * max(abs(r), 1e-6 * size) else { return nil }
                 return (n, d)
             }
             if fractions.count == roots.count {

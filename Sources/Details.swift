@@ -121,6 +121,10 @@ extension Solver {
             let unsolved = lost.unsolved(n)
             return Details(name: n, equation: header, steps: [Step(label: "Why it is not solved", math: nil, note: unsolved.approx)],
                            solutions: [t(unsolved.exact)], note: nil, f: f, roots: [])
+        } else if let counting = CountingEquation(worked) {
+            d = counting.details(written, f: f)
+            // Whole numbers tried one by one have no curve between them to draw.
+            if counting.tried != nil { return d }
         } else if let l = poly(worked.left), let r = poly(worked.right) {
             d = polynomialDetails(trim(sub(l, r)), n, written, f, exact: constants.isEmpty && Options.exact, original: constants.isEmpty ? worked : nil)
             if constants.isEmpty, let steps = Working.linear(worked) { d.steps = steps }

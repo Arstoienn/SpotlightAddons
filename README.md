@@ -58,7 +58,7 @@ Everything is typed into Spotlight's search field. Each row gives what is typed,
 | Size | `abs(-5)`, `\|3-7\|` | `\left\| 3-7 \right\|`, `\lvert x \rvert` |
 | Greatest, least | `max(3,5,9)`, `min(3,5)` | `\max(3,5,9)` |
 | Divisors | `gcd(12,18)`, `lcm(4,6)`, `totient(36)`, `nextprime(100)`, `fib(10)` | `\gcd(12,18)`, `\operatorname{lcm}(4,6)` |
-| Choosing, arranging | `nCr(5,2)`, `5C2`, `comb(5,2)`, `nPr(5,2)`, `5P2`; any n, as a binomial expansion has it: `nCr(1/2,3)` is 1/16, and `nCr(8,3)(2x)^3` is 448x³ | `\binom{5}{2}`, `{5 \choose 2}` |
+| Choosing, arranging | `nCr(5,2)`, `5C2`, `C(5,2)`, `c(5,2)`, `comb(5,2)`, `nPr(5,2)`, `5P2`, `p(5,2)`; any n, as a binomial expansion has it: `nCr(1/2,3)` is 1/16, and `nCr(8,3)(2x)^3` is 448x³. With letters, by the definition: `C(n,2)` and `nC2` are n(n − 1)/2, `P(n,3)` is n(n − 1)(n − 2), `c(r,r+1)` is 0, `P(n,n)` is n!, `C(n,r)` is n!/(r!(n − r)!), and `C(n+1,2)+C(n,2)` is n² | `\binom{5}{2}`, `{5 \choose 2}`, `\binom{n}{2}` |
 | Bits | `1<<4`, `256>>2`, `12&10`, `xor(12,10)`, `bor(12,10)`, `0xFF`, `0b1010` | |
 | Logarithms | `ln(e)`, `log(1000)`, `log(8,2)`, `log2(8)`, `log10(1000)`, `lg(8)`, `lb(8)` | `\ln e`, `\log 1000`, `\log_2 8`, `\log_{10} 1000` |
 | Trigonometry | `sin`, `cos`, `tan`, `sec`, `csc`, `cot`, `asin`/`arcsin`/`sin^-1`, `sinh`, `asinh`, `atan2(1,1)`, `hypot(3,4)` | `\sin`, `\sec`, `\arcsin`, `\tan^{-1}`, `\sinh` |
@@ -75,7 +75,7 @@ Everything is typed into Spotlight's search field. Each row gives what is typed,
 
 | Asked | Typed | LaTeX |
 | --- | --- | --- |
-| One unknown | `2n^2=10`, `x^2-5x+6=0`, `2^x=8`, `log(n)=2`, `sqrt(x)=3`, `20=0.5g*t^2`; with the unknown in a denominator, `1/x+1/(x+1)=1` (exact, and what makes a denominator zero struck out) | `\frac{x}{2}+1=3`, `x^{2}-5x+6=0` |
+| One unknown | `2n^2=10`, `x^2-5x+6=0`, `2^x=8`, `log(n)=2`, `sqrt(x)=3`, `20=0.5g*t^2`; with the unknown in a denominator, `1/x+1/(x+1)=1` (exact, and what makes a denominator zero struck out); in a choice, `nCr(n,2)=10` is n = 5 (n = −4 counts nothing, and is rejected), `C(n,3)=C(n,2)` is n = 5, and `nCr(10,r)=45` is r = 2, 8, each whole number being tried | `\frac{x}{2}+1=3`, `x^{2}-5x+6=0` |
 | Trigonometric | `sin(x)=0.5`, `2sin(3x+1)=1`, `sin(x deg)=0.5`; answered from 0 to 2π, in radians and in degrees | `\sin x=\frac12` |
 | In a range | `sin(x)=sqrt(3)/2, 0°<=x<360°`, `cos(x)=1/2, x in [0,2π)` (or `x∈[0,2π)`), `x^2=4, x>0`; degrees where the range is in them | `\sin x=\frac{\sqrt{3}}{2},\quad 0^\circ\le x<360^\circ`, `x\in[0,2\pi)` |
 | Systems | `x+y=3, x-y=1`; nonlinear ones too; with values given, `5.05=f*1.6, f=mgcos(25deg)*mu, m=1.3`, where g is 9.8 as there are more letters than equations | `\begin{cases} x+y=3 \\ x-y=1 \end{cases}` |
@@ -205,6 +205,9 @@ ticker, and metals from gold-api.com. Nothing is sent to them but the request: n
   `PV=nRT, P=2, V=3, n=1` gives `T ≈ 0.721674`. A name is one letter, which may have a subscript: `R`, `k_e`, `mu_0`.
 - A `!` before one of these letters, or one of your own (`!k_e`), reads it the other way round: `9e16=!c^2` is True, where `9e16=c^2` is
   solved for `c`; and `c=2*!g` is solved for `g`, where `c=2g` takes `g` as 9.8.
+- `h` is the Planck constant, 6.63×10⁻³⁴ J s, only where it is marked, since unmarked it is far more often a height:
+  `E=!h*5e14` is 3.315×10⁻¹⁹, and `!h=0.5g*3^2` is False, where `h=0.5g*3^2` is 44.1. The other letters stay as
+  they were, and a marked constant among several equations, `x=!c*f, f=2`, is that constant in each.
 - Implicit multiplication reads as on paper: `2n`, `2(x+1)`, `(x+1)(x-1)`, `3sin x`. A function written
   without brackets is of what follows it, `sin 2x` of 2x; `sin^2 x` is its square, and `tan^-1 x`, as
   `\tan^{-1}` comes from LaTeX, is the angle whose tangent is x.
