@@ -5,10 +5,11 @@ import Foundation
 // nothing to solve for: it is drawn, and what can be said of its shape is said. A straight line has its
 // gradient and intercept, a parabola its vertex, a circle its centre and radius, an ellipse or hyperbola
 // its centre; any curve has where it crosses the axes, and a function its turning points. Letters other
-// than x and y make it a formula, v = u + at, which is turned round instead (Rearrangement).
+// than x and y make it a formula, v = u + at, which is turned round instead (Rearrangement), unless the
+// one letter is an angle and nothing else, sin(θ) = x, r = 2 cos(θ): that is drawn too, the angle across.
 struct Relation {
     enum Form {
-        case function(Expr, rightSide: String)   // y = f(x), with the right side as typed, for solving f(x) = 0
+        case function(Expr, zero: String)        // y = f(x), and the equation f(x) = 0 in the words typed, for the solver
         case implicit(Expr, Expr)                // left = right, both in x and y
     }
 
@@ -16,6 +17,8 @@ struct Relation {
     let name: String       // y, or f in f(x) = …
     let variable: String   // x, or t in f(t) = …
     let equation: Math     // as it is printed
+    var named = false      // written with its name and variable, f(x) = …
+    var ofAngle = false    // in an angle, as sin(θ) = x: its axes are known by its own letters
 
     // MARK: - Reading
 
@@ -25,20 +28,114 @@ struct Relation {
         let sides = text.split(separator: "=", omittingEmptySubsequences: false).map { String($0).trimmingCharacters(in: .whitespaces) }
         guard sides.count == 2, !sides[0].isEmpty, !sides[1].isEmpty else { return nil }
 
-        // f(x) = …: a name of one letter, its variable another, and nothing on the right but the variable.
-        if let m = sides[0].range(of: "^[A-Za-z]\\s*\\(\\s*[a-z]\\s*\\)$", options: .regularExpression), m == sides[0].startIndex..<sides[0].endIndex {
-            let name = String(sides[0].first!), variable = String(sides[0].filter(\.isLetter).dropFirst())
+        // f(x) = …: a name of one letter, its variable another, θ as well as x, and nothing on the right but the variable.
+        if let m = sides[0].range(of: "^[A-Za-z]\\s*\\(\\s*[^()\\s]+\\s*\\)$", options: .regularExpression), m == sides[0].startIndex..<sides[0].endIndex,
+           let variable = letter(sides[0].drop { $0 != "(" }.dropFirst().dropLast().trimmingCharacters(in: .whitespaces)) {
+            let name = String(sides[0].first!)
             guard name != variable, letters(sides[1]) == [variable], let f = expression(sides[1], unknown: variable, bound: []) else { return nil }
-            return Relation(form: .function(f, rightSide: sides[1]), name: name, variable: variable,
-                            equation: row(t("\(name)(\(variable)) = "), typeset(f, variable)))
+            return Relation(form: .function(f, zero: sides[1] + " = 0"), name: name, variable: variable,
+                            equation: row(t("\(name)(\(variable)) = "), typeset(f, variable)), named: true)
         }
-        guard let left = letters(sides[0]), let right = letters(sides[1]), left.union(right) == ["x", "y"] else { return nil }
-        // y = …, with no y on the right: y as a function of x.
-        if sides[0] == "y", !right.contains("y"), let f = expression(sides[1], unknown: "x", bound: []) {
-            return Relation(form: .function(f, rightSide: sides[1]), name: "y", variable: "x", equation: row(t("y = "), typeset(f, "x")))
+        guard let left = letters(sides[0]), let right = letters(sides[1]) else { return nil }
+        guard left.union(right) == ["x", "y"] else { return angular(sides, left, right) }
+        // y = …, with no y on the right, or the same the other way round: y as a function of x.
+        for (value, other, its) in [(sides[0], sides[1], right), (sides[1], sides[0], left)] where value == "y" && its == ["x"] {
+            guard let f = expression(other, unknown: "x", bound: []) else { continue }
+            let typed = value == sides[0] ? row(t("y = "), typeset(f, "x")) : row(typeset(f, "x"), t(" = y"))
+            return Relation(form: .function(f, zero: other + " = 0"), name: "y", variable: "x", equation: typed)
         }
         guard let l = expression(sides[0], unknown: "", bound: ["x", "y"]), let r = expression(sides[1], unknown: "", bound: ["x", "y"]) else { return nil }
         return Relation(form: .implicit(l, r), name: "y", variable: "x", equation: row(typeset(l, ""), t(" = "), typeset(r, "")))
+    }
+
+    // sin x by itself: y = sin x. A polynomial, x² + 1, is not drawn unless y is written;
+    // of a letter other than x, only an angle is, sin θ. A run of letters with no function in
+    // it, as xx, is no expression, and a function's name run on into a letter but x or θ, as tank, is a word.
+    static func alone(_ input: String) -> Relation? {
+        let text = input.trimmingCharacters(in: .whitespaces)
+        guard !text.isEmpty, !text.contains(where: { "=<>≤≥≠,?".contains($0) }), let tokens = try? Parser.tokenize(text),
+              let its = letters(text), its.count == 1, let name = its.first, name != "i", Roles.constants(among: its).isEmpty,
+              tokens.contains(where: { if case .letter(name) = $0 { false } else { true } }), !runOn(text),
+              let f = expression(text, unknown: name, bound: []), f.hasUnknown else { return nil }
+        if case .call("deg", _) = f { return nil }   // x deg, an angle and not yet a sine of one
+        if case .call("rad", _) = f { return nil }
+        guard poly(f) == nil, name == "x" || onlyAngle(f) else { return nil }
+        let up = name == "y" ? "x" : "y"
+        return Relation(form: .function(f, zero: "(\(text)) = 0"), name: up, variable: name, equation: row(t("\(up) = "), typeset(f, name)), ofAngle: name != "x")
+    }
+
+    // Whether a function's name runs on into a letter, but x or a Greek one by name.
+    static func runOn(_ input: String) -> Bool {
+        let greek = Greek.names.keys.joined(separator: "|")
+        let names = Functions.names.filter { $0.allSatisfy(\.isLetter) }.joined(separator: "|")
+        return input.range(of: "(sin|cos|tan|sec|csc|cot)(?!h)(?!x)(?!\(greek))(?!\(names))[A-Za-z]", options: .regularExpression) != nil
+    }
+
+    // sin(θ) = x, r = 2 cos(θ) + 1, csc(t) = x/2: a letter by itself on one side, in the first degree,
+    // and on the other a letter that is only ever an angle, inside sin, cos and tan. Such an angle is
+    // told from the letters of a formula, and the other letter is a function of it. A letter that is
+    // a constant, or e or i, is neither.
+    private static func angular(_ sides: [String], _ left: Set<String>, _ right: Set<String>) -> Relation? {
+        guard left.count == 1, right.count == 1, left != right, let l = left.first, let r = right.first,
+              Roles.constants(among: [l, r]).isEmpty, l != "i", r != "i" else { return nil }
+        for (angle, side, value, other) in [(r, sides[1], l, sides[0]), (l, sides[0], r, sides[1])] {
+            guard let f = expression(side, unknown: angle, bound: []), onlyAngle(f),
+                  let v = expression(other, unknown: value, bound: []), let p = poly(v).map(trim), p.count == 2 else { continue }
+            let equation = side == sides[1] ? row(typeset(v, value), t(" = "), typeset(f, angle)) : row(typeset(f, angle), t(" = "), typeset(v, value))
+            var whole = f
+            if p[0] != 0 { whole = .op("-", whole, .num(p[0])) }
+            if p[1] != 1 { whole = .op("/", whole, .num(p[1])) }
+            let zero = side + " = " + (p[0] == 0 ? "0" : String(format: "%.12g", p[0]))
+            return Relation(form: .function(whole, zero: zero), name: value, variable: angle, equation: equation, ofAngle: true)
+        }
+        return nil
+    }
+
+    // Whether the unknown stands only inside sin, cos and tan (csc, sec and cot being one over them), and there at all.
+    private static func onlyAngle(_ e: Expr) -> Bool {
+        func outside(_ e: Expr) -> Bool {
+            switch e {
+            case .unknown: return true
+            case .num, .constant, .index: return false
+            case .neg(let a): return outside(a)
+            case .op(_, let a, let b): return outside(a) || outside(b)
+            case .call(let f, let a): return Angle.functions.contains(f.replacingOccurrences(of: "°", with: "")) ? false : outside(a)
+            case .apply(_, let args): return args.contains(where: outside)
+            case .sum: return e.hasUnknown
+            }
+        }
+        return e.hasUnknown && !outside(e)
+    }
+
+    // Whether it has a sine of something but a multiple of the unknown, and a number: sin(x²) has no
+    // end of zeros, closer and closer, and all of them are not looked for while typing.
+    private static func quickens(_ e: Expr) -> Bool {
+        switch e {
+        case .call(let f, let a):
+            if Angle.functions.contains(f.replacingOccurrences(of: "°", with: "")), a.hasUnknown, poly(a).map(trim)?.count != 2 { return true }
+            return quickens(a)
+        case .neg(let a): return quickens(a)
+        case .op(_, let a, let b): return quickens(a) || quickens(b)
+        case .apply(_, let args): return args.contains(where: quickens)
+        default: return false
+        }
+    }
+
+    // Whether its sines are of degrees, and so a turn 360 across and not 2π.
+    private static func inDegrees(_ e: Expr) -> Bool {
+        switch e {
+        case .call(let f, let a): return f.hasSuffix("°") || inDegrees(a)
+        case .neg(let a): return inDegrees(a)
+        case .op(_, let a, let b): return inDegrees(a) || inDegrees(b)
+        case .apply(_, let args): return args.contains(where: inDegrees)
+        default: return false
+        }
+    }
+
+    // The one letter that a text is, θ where it is typed theta; nil where it is anything else.
+    private static func letter(_ text: String) -> String? {
+        guard let tokens = try? Parser.tokenize(text), tokens.count == 1, case .letter(let l) = tokens[0], l.count == 1, l != "e", l != "i" else { return nil }
+        return l
     }
 
     // The letters of a side, e left out as Euler's number; nil where it cannot be read.
@@ -183,7 +280,10 @@ struct Relation {
                 let mid = (a + b) / 2, ym = h(mid)
                 if (ym < 0) == (ya < 0) { (a, ya) = (mid, ym) } else { b = mid }
             }
-            found.append((a + b) / 2)
+            // A zero, and not a jump from one side of zero to the other, as csc x makes at π.
+            let x = (a + b) / 2, y = h(x)
+            guard y.isFinite, abs(y) <= 1e-6 * max(1, abs(y0) + abs(y1)) else { continue }
+            found.append(x)
         }
         // Touching zero without crossing: a minimum of |h| that is zero.
         for i in 1..<steps {
@@ -247,20 +347,53 @@ struct Relation {
         return .row(parts)
     }
 
+    // The nearest of them to zero, in order, with … where there are more: a periodic curve meets an axis without end.
+    private static func nearest(_ xs: [Double], _ count: Int) -> [Double] { Array(xs.sorted { (abs($0), $0) < (abs($1), $1) }.prefix(count)).sorted() }
+    private static func shortened(_ xs: [Double]) -> Math {
+        xs.count <= 7 ? list(xs) : row(t("…, "), list(nearest(xs, 7)), t(", …"))
+    }
+
+    // Zeros of an angle, each once: one the curve only touches is found to fewer figures, and from
+    // both sides. It is the twelfth part of π, or the whole degrees, beside it where that is as near to zero.
+    private static func settled(_ roots: [Double], _ f: (Double, [String: Double]) -> Double) -> [Double] {
+        roots.map { x in
+            for part in [Double.pi / 12, 1] {
+                let y = (x / part).rounded() * part
+                if abs(y - x) < 1e-5, abs(f(y, [:])) <= max(abs(f(x, [:])), 1e-12) { return y }
+            }
+            return x
+        }.sorted().reduce(into: []) { out, x in if out.last.map({ abs($0 - x) > 1e-6 }) ?? true { out.append(x) } }
+    }
+
+    // The names of the two axes in what is said: x and y, but for an angle its own letters.
+    private var across: String {
+        if case .function(let e, _) = form, ofAngle || (named && Relation.onlyAngle(e)) { return variable }
+        return "x"
+    }
+    private var up: String { ofAngle ? name : "y" }
+
     // The x-intercepts: for a function, the solutions of f(x) = 0 as the solver gives them, exactly;
     // otherwise where the curve meets y = 0.
     private var xIntercepts: (shown: Math?, values: [Double]) {
-        if case .function(_, let side) = form, variable == "x", let d = Solver.details(side + " = 0"), !d.solutions.isEmpty,
+        let found = xCrossings
+        // Along a stretch of the axis, as floor x lies from 0 to 1, there are no points to name.
+        let flat = zip(found.values, found.values.dropFirst()).contains { a, b in
+            [0.21, 0.5, 0.83].allSatisfy { abs(g(a + (b - a) * $0, 0)) < 1e-300 }
+        }
+        return flat ? (nil, []) : found
+    }
+    private var xCrossings: (shown: Math?, values: [Double]) {
+        if case .function(let e, let zero) = form, variable == "x" || Relation.onlyAngle(e), !Relation.quickens(e), let d = Solver.details(zero), d.name == variable, !d.solutions.isEmpty,
            !d.solutions.contains(where: { $0.plain.contains("No") || $0.plain.contains("ℝ") }) {
-            let values = d.roots.isEmpty ? Relation.zeros({ self.g($0, 0) }) : d.roots
+            let values = d.roots.isEmpty ? Relation.zeros({ self.g($0, 0) }) : Relation.onlyAngle(e) ? Relation.settled(d.roots, e.eval) : d.roots
             // Where the solver could only approximate, the values found, exactly where they can be: −√3, not ≈ −1.73205.
             if d.solutions.contains(where: { $0.plain.contains("≈") }), !values.isEmpty {
-                return (row(t("x = "), Relation.list(Array(values.prefix(6)))), values)
+                return (row(t("\(variable) = "), Relation.shortened(values)), values)
             }
             return (.row(d.solutions.enumerated().flatMap { i, s in i == 0 ? [s] : [t(";  "), s] }), values)
         }
         let values = Relation.zeros({ self.g($0, 0) })
-        return (values.isEmpty ? nil : row(t("x = "), Relation.list(Array(values.prefix(6)))), values)
+        return (values.isEmpty ? nil : row(t("\(variable) = "), Relation.shortened(values)), values)
     }
 
     private var yIntercepts: [Double] {
@@ -288,22 +421,22 @@ struct Relation {
                 return "Curve with " + turns.map { "a \($0.minimum ? "minimum" : "maximum") at \(Relation.point(($0.x, $0.y)).plain)" }.joined(separator: " and ")
             }
             let y = f(0)
-            return y.isFinite ? "Curve through \(Relation.point((0, Relation.tidy(y))).plain)" : "Curve not meeting the y-axis"
+            return y.isFinite ? "Curve through \(Relation.point((0, Relation.tidy(y))).plain)" : "Curve not meeting the \(up)-axis"
         }
     }
 
     var solution: Solution {
         var facts: [String] = []
         let xs = xIntercepts.values, ys = yIntercepts
-        if !xs.isEmpty, xs.count <= 4 { facts.append("x-intercept\(xs.count == 1 ? "" : "s") " + Relation.list(xs).plain) }
-        if !ys.isEmpty, ys.count <= 4 { facts.append("y-intercept\(ys.count == 1 ? "" : "s") " + Relation.list(ys).plain) }
+        if !xs.isEmpty, xs.count <= 4 { facts.append("\(across)-intercept\(xs.count == 1 ? "" : "s") " + Relation.list(xs).plain) }
+        if !ys.isEmpty, ys.count <= 4 { facts.append("\(up)-intercept\(ys.count == 1 ? "" : "s") " + Relation.list(ys).plain) }
         if case .circle(_, let r) = shape, abs(r - r.rounded()) > 1e-9 { facts.insert("radius ≈ " + decimal(r), at: 0) }
         return Solution(exact: headline, approx: facts.isEmpty ? nil : facts.joined(separator: "; "))
     }
 
     var details: Details {
         var steps: [Step] = [], features: [Math] = [], marks: [CGPoint] = []
-        let x = variable, label = f != nil ? (name == "y" ? "y" : "\(name)(\(x))") : "y"
+        let x = variable, label = named ? "\(name)(\(x))" : name
 
         switch shape {
         case .line(let m, let c):
@@ -338,17 +471,17 @@ struct Relation {
 
         let (shownX, xs) = xIntercepts
         if let shownX, !xs.isEmpty || f == nil {
-            steps.append(Step(label: "Finding the x-intercepts", math: shownX, note: "These are the points where \(label) = 0."))
-            if xs.count <= 6 { features.append(row(t("x-intercept\(xs.count == 1 ? "" : "s"): "), Relation.list(xs))) }
-            marks += xs.prefix(8).map { CGPoint(x: $0, y: 0) }
+            steps.append(Step(label: "Finding the \(across)-intercepts", math: shownX, note: "These are the points where \(label) = 0."))
+            features.append(row(t("\(across)-intercept\(xs.count == 1 ? "" : "s"): "), Relation.shortened(xs)))
+            marks += Relation.nearest(xs, 8).map { CGPoint(x: $0, y: 0) }
         }
         let ys = yIntercepts
         if !ys.isEmpty {
-            steps.append(Step(label: "Finding the y-intercept\(ys.count == 1 ? "" : "s")",
-                              math: f != nil ? row(t(name == "y" ? "x = 0:  y = " : "\(name)(0) = "), Relation.list(ys)) : row(t("y = "), Relation.list(ys)),
-                              note: "These are the points where x = 0."))
-            if ys.count <= 6 { features.append(row(t("y-intercept\(ys.count == 1 ? "" : "s"): "), Relation.list(ys))) }
-            marks += ys.prefix(8).map { CGPoint(x: 0, y: $0) }
+            steps.append(Step(label: "Finding the \(up)-intercept\(ys.count == 1 ? "" : "s")",
+                              math: named ? row(t("\(name)(0) = "), Relation.list(ys)) : row(t(f != nil ? "\(x) = 0:  \(name) = " : "y = "), Relation.shortened(ys)),
+                              note: "These are the points where \(across) = 0."))
+            features.append(row(t("\(up)-intercept\(ys.count == 1 ? "" : "s"): "), Relation.shortened(ys)))
+            marks += Relation.nearest(ys, 8).map { CGPoint(x: 0, y: $0) }
         }
         if let f, case .curve = shape {
             let turns = Relation.turningPoints(f)
@@ -380,12 +513,23 @@ struct Relation {
                         note: nil, f: f ?? { _ in .nan }, roots: [])
         d.title = "Features"
         d.graph = Graph(xName: x, yName: label, curves: [curve], points: points.filter { abs($0.x) < 1e6 && abs($0.y) < 1e6 })
+        // Named where they are not x and y: x may be up, in sin(θ) = x.
+        if across != "x" || up != "y" { d.graph?.titles = (across, label) }
         // A curve that turns opens on its turning points and intercepts, with room round them, and not
         // on the far larger values it reaches beside them: y = x³ − 3x between −4 and 4, not −40 and 40.
         if f != nil, case .curve = shape, points.count >= 2, let lowY = points.map(\.y).min(), let highY = points.map(\.y).max(), highY - lowY > 1e-9 {
             let lowX = points.map(\.x).min()!, highX = points.map(\.x).max()!
             let padX = max(1, 0.4 * (highX - lowX)), padY = max(1, 0.6 * (highY - lowY))
             d.graph?.frame = ((Double(lowX) - padX)...(Double(highX) + padX), (Double(lowY) - padY)...(Double(highY) + padY))
+        }
+        // One with nothing marked on it, as csc x, opens on a turn either side, as tall as most of the curve.
+        if d.graph?.frame == nil, points.count < 2, let f, case .function(let e, _) = form, Relation.onlyAngle(e) {
+            let turn = Relation.inDegrees(e) ? 360 : 2 * Double.pi
+            let values = (0...400).map { f(-turn + turn * Double($0) / 200) }.filter(\.isFinite).sorted()
+            if values.count > 100 {
+                let low = values[values.count / 12], high = values[values.count * 11 / 12], pad = high - low > 1e-9 ? 0.2 * (high - low) : 1
+                d.graph?.frame = ((-turn)...turn, (low - pad)...(high + pad))
+            }
         }
         return d
     }

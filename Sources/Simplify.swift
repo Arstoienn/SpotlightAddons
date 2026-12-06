@@ -434,6 +434,7 @@ struct Rearrangement {
     var coefficient: [Term]      // what multiplies it
     var rest: [Term]             // everything else, taken to the other side
     var top: [Term], bottom: [Term]   // what the letter, or its power, is equal to
+    var curve: Relation?              // the curve it is, in an angle: sin(θ) = x
 
     // "…, x=?" or "… x=?" after an equation names the letter wanted.
     static func asked(_ input: String) -> (equation: String, letter: String)? {
@@ -536,6 +537,7 @@ struct Rearrangement {
         } else {
             d.steps.append(Step(label: "Hence", math: result))
         }
+        d.graph = curve?.details.graph
         return d
     }
 }

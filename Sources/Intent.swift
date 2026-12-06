@@ -215,7 +215,16 @@ enum Analyzer {
         }
         // One equation in x and y alone, or f(x) = …: a curve to draw, with nothing to solve for,
         // unless a letter is asked for, as in x + y = 3, y = ?, which is the formula turned round.
-        if asked == nil, let relation = Relation.parse(input) { return reading(.relation(relation)) }
+        if asked == nil, let relation = Relation.parse(input) {
+            // In an angle, sin(θ) = x is turned round to give x, as any formula is, and is drawn as well.
+            guard relation.ofAngle else { return reading(.relation(relation)) }
+            if var turned = Rearrangement.parse(input) {
+                turned.curve = relation
+                return reading(.rearrange(turned))
+            }
+            // Not a word that only begins as a function does: tank = a is no tan(k).
+            if !Relation.runOn(input) { return reading(.relation(relation)) }
+        }
         if let conversion = Conversion.parse(input) { return reading(.conversion(conversion)) }
         if let complex = ComplexValue.parse(input) { return reading(.complex(complex)) }
         // A number by itself is said something of, and is nothing to copy or to keep as ans.
@@ -232,7 +241,11 @@ enum Analyzer {
         // A polynomial in one letter that factorises, wholly, before it is only tidied.
         if !input.contains("="), let algebra = factorised(input) { return reading(.factorise(algebra)) }
         if let simplification = Simplification.parse(input) { return reading(.simplify(simplification)) }
-        if let trig = TrigSimplification.parse(input) { return reading(.trigIdentity(trig)) }
+        // sec x is an answer only to what is not sec x already.
+        let spelled = { (s: String) in s.filter { !"() =^".contains($0) }.replacingOccurrences(of: "²", with: "2") }
+        if let trig = TrigSimplification.parse(input), spelled(trig.solution.exact) != spelled(input) { return reading(.trigIdentity(trig)) }
+        // An expression that nothing else is said of, sin x, is drawn.
+        if asked == nil, let alone = Relation.alone(input) { return reading(.relation(alone)) }
         // One equation in one unknown: the tree read once, with the parts the letters were given.
         guard let equation = Analyzer.equation(roles) ?? (try? Parser.parse(input)) else {
             // A formula turned round, letters that stand together, or too few equations.

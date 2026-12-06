@@ -1380,6 +1380,39 @@ $100
 2026-10-06
 10/6/2026
 007
+31/12/2026
+12/31/2026
+12/4/16
+meeting 10/6/2026
+10/6/2026, Monday
+4444/64/27
+= 1111/432
+≈ 2.57176
+4444./64/27
+4444.44444444/64/27
+= 37037037037/14400000000
+≈ 2.57202
+4/64/27
+= 1/432
+≈ 0.00231481
+100/10/20
+1,000/10/20
+5000-20-30
+= 4950
+2026-13-01
+= 2012
+13/13/2026
+= 1/2026
+≈ 0.000493583
+10/6/202
+= 5/606
+≈ 0.00825083
+2*10/6/2026
+= 5/3039
+≈ 0.00164528
+10/6/2026 + 3
+= 18239/6078
+≈ 3.00082
 2 x + 3 x
 F=kq/r^2, r=?
 r = ±√(kq/F)
@@ -2279,6 +2312,32 @@ a_0, b_0, M → b′_0, s_0
 3 gates; a truth table of 8 rows
 a_1, a_0, b_1, b_0 → A>B, A=B, A<B
 13 gates; a truth table of 16 rows
+A, B → N_1, N_2, N_3, S, C
+10 gates; a truth table of 4 rows
+5 gates; a truth table of 4 rows
+N1 = NAND(A,B), N2 = NAND(A,N1), N3 = NAND(B,N1), S = NAND(N2,N3), C = NAND(N1,N1)
+$A \oplus B$
+nand(A,B)
+Q = Σm(0, 1, 2)
+True in 3 of 4 rows; simplest, ¬A ∨ ¬B
+NOR(A, B)
+Q = Σm(0)
+True in 1 of 4 rows; simplest, ¬A ∧ ¬B
+Q = AND(A, NOT(B))
+AND(A or B, C)
+Q = Σm(3, 5, 7)
+True in 3 of 8 rows; simplest, (A ∧ C) ∨ (B ∧ C)
+NAND(A,B,C)
+Q = Σm(0, 1, 2, 3, 4, 5, 6)
+True in 7 of 8 rows; simplest, ¬A ∨ ¬B ∨ ¬C
+XNOR(A,B,C)
+Q = Σm(0, 3, 5, 6)
+True in 4 of 8 rows; simplest, (¬A ∧ ¬B ∧ ¬C) ∨ (¬A ∧ B ∧ C) ∨ (A ∧ ¬B ∧ C) ∨ (A ∧ B ∧ ¬C)
+implies(p, q)
+A and (B or C)
+Q = Σm(5, 6, 7)
+True in 3 of 8 rows; simplest, (A ∧ B) ∨ (A ∧ C)
+xor(1,0)
 F=m!a
 3 + 1 = 4 is True; 3 = 1 is False.
 \lim_{x\to0}\frac{\sin(ax)-a\sin(x)}{x^3}

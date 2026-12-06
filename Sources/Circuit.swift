@@ -197,8 +197,10 @@ struct Circuit {
 
     // LaTeX as the booklets and notes write logic: \oplus, \land, \overline{A}, C_{\text{out}}, aligned.
     static func latex(_ input: String) -> String {
-        guard input.contains("\\") || input.contains("{") else { return input }
-        var s = input
+        // \[ … \], \( … \) and $ … $ say only that what is between them is mathematics, as Latex.plain
+        // reads them; a \ before the bracket, \\[2pt], is a row's end and is kept.
+        var s = input.replacingOccurrences(of: "(?<!\\\\)\\\\[\\[\\]()]|\\$", with: " ", options: .regularExpression)
+        guard s.contains("\\") || s.contains("{") else { return s }
         s = s.replacingOccurrences(of: "\\\\begin\\{[a-z*]+\\}|\\\\end\\{[a-z*]+\\}", with: " ", options: .regularExpression)
         // In aligned, &= is where the definition begins: what is before it is the output's label, however
         // it is written (A>B, A=B); and a row ends only at \\, so an equation may run over two lines.
@@ -234,13 +236,59 @@ struct Circuit {
 
     // and, or, xor, not, nand, nor, xnor, implies, iff, true, false: as words, whole.
     private static func words(_ input: String) -> String {
-        var s = input
+        var s = calls(input)
         for (word, symbol) in [("xnor", "⊙"), ("nand", "↑"), ("nor", "↓"), ("xor", "⊕"), ("and", "∧"), ("or", "∨"), ("not", "¬"),
                                ("implies", "→"), ("iff", "↔"), ("true", "1"), ("false", "0")] {
             s = s.replacingOccurrences(of: "(?i)(?<![A-Za-z0-9_])\(word)(?![A-Za-z0-9_])", with: " \(symbol) ", options: .regularExpression)
         }
         for (written, symbol) in [("&&", "∧"), ("||", "∨"), ("⇒", "→"), ("⇔", "↔"), ("<->", "↔"), ("->", "→"), ("==", "="), (":=", "≔"), ("≡", "=")] {
             s = s.replacingOccurrences(of: written, with: symbol)
+        }
+        return s
+    }
+
+    // A gate written as a function of its inputs, NAND(A, B) or \operatorname{XOR}(A, B, C), as simulators
+    // and some notes write it, is the same gate written between them: NAND(A, B) is A ↑ B, and with more
+    // inputs NAND(A, B, C) is ¬(A ∧ B ∧ C), the NAND of all three. It is a call only where it has two
+    // inputs or more and a signal among them, so that A and (B or C) keeps its brackets and xor(12, 10) is
+    // still the bits of two numbers. NOT(A) needs nothing: not before a bracket is already ¬(A).
+    private static let gateCall = try! NSRegularExpression(pattern: "(?i)(?<![A-Za-z0-9_])(xnor|nand|nor|xor|and|or|implies|iff)\\s*\\(")
+
+    private static func calls(_ input: String) -> String {
+        var s = input, before = s.endIndex
+        // The last call first, so that the calls inside another are rewritten before it is.
+        while let m = gateCall.matches(in: s, range: NSRange(s.startIndex..<before, in: s)).last,
+              let whole = Range(m.range, in: s), let gate = Range(m.range(at: 1), in: s) {
+            before = whole.lowerBound
+            // The inputs, between the commas outside any inner bracket, up to the bracket that closes the call.
+            var depth = 1, end = whole.upperBound, inputs: [String] = [], current = ""
+            while end < s.endIndex {
+                let c = s[end]
+                if c == "(" { depth += 1 } else if c == ")" { depth -= 1; if depth == 0 { break } }
+                if c == ",", depth == 1 { inputs.append(current); current = "" } else { current.append(c) }
+                end = s.index(after: end)
+            }
+            inputs = (inputs + [current]).map { $0.trimmingCharacters(in: .whitespaces) }
+            guard end < s.endIndex, inputs.count >= 2, !inputs.contains(where: \.isEmpty),
+                  inputs.contains(where: { $0.contains(where: \.isLetter) }) else { continue }
+            let bracketed = inputs.map { "(" + $0 + ")" }
+            func between(_ symbol: String) -> String { "(" + bracketed.joined(separator: " \(symbol) ") + ")" }
+            let pair = inputs.count == 2
+            let written: String
+            switch s[gate].lowercased() {
+            case "and": written = between("∧")
+            case "or": written = between("∨")
+            case "xor": written = between("⊕")
+            case "nand": written = pair ? between("↑") : "¬" + between("∧")
+            case "nor": written = pair ? between("↓") : "¬" + between("∨")
+            case "xnor": written = pair ? between("⊙") : "¬" + between("⊕")
+            case "implies" where pair: written = between("→")
+            case "iff" where pair: written = between("↔")
+            default: continue
+            }
+            let offset = s.distance(from: s.startIndex, to: whole.lowerBound)
+            s.replaceSubrange(whole.lowerBound...end, with: written)
+            before = s.index(s.startIndex, offsetBy: offset)
         }
         return s
     }

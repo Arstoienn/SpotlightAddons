@@ -15,6 +15,22 @@ func expect(_ input: String, _ exact: String?, _ approx: String? = nil, approxAn
     }
 }
 
+// Ceiling and floor brackets, and the functions that go by another name
+expect("⌈200.25015625⌉", "= 201")
+expect("⌊7.9⌋+⌈1.1⌉", "= 9")
+expect("⌈10/3⌉", "= 4")
+expect("factorial(5)", "= 120")
+expect("10 choose 3", "= 120")
+expect("pow(2,10)", "= 1024")
+expect("logb(8,2)", "= 3")
+expect("clamp(5,0,3)", "= 3")
+expect("degrees(pi)", "= 180")
+expect("exp10(2)", "= 100")
+expect("Γ(5)", "= 24")
+expect("erf(1)", "≈ 0.842701")
+expect("ceiling(2.1)", "= 3")
+expect("sgn(-2)", "= −1")
+
 // Quadratics, exactly
 expect("2n^2=10", "n = ±√5", "≈ ±2.23607")
 expect("2N²=10", "N = ±√5", "≈ ±2.23607")
@@ -971,9 +987,23 @@ expect("-7%3", "= 2")
 expect("(10+5)%4", "= 3")
 
 // Words, prices and dates bring up nothing
-for typed in ["m1 mac", "r2d2", "9to5mac", "q4 2026", "5 ft 10", "wi-fi 6", "e2e", "2+2=5 meme", "$100", "100$", "2026-10-06", "10/6/2026", "007"] {
+for typed in ["m1 mac", "r2d2", "9to5mac", "q4 2026", "5 ft 10", "wi-fi 6", "e2e", "2+2=5 meme", "$100", "100$", "2026-10-06", "10/6/2026", "007",
+              "31/12/2026", "12/31/2026", "12/4/16", "meeting 10/6/2026", "10/6/2026, Monday"] {
     if let got = Solver.solve(typed) { failures += 1; print("FAIL \(typed) should show nothing, got \(got.exact)") }
 }
+// What only looks like a date is worked: part of a longer number, a term of a sum, or no day and month
+expect("4444/64/27", "= 1111/432", "≈ 2.57176")
+expect("4444./64/27", "= 1111/432", "≈ 2.57176")
+expect("4444.44444444/64/27", "= 37037037037/14400000000", "≈ 2.57202")
+expect("4/64/27", "= 1/432", "≈ 0.00231481")
+expect("100/10/20", "= 1/2", "≈ 0.5")
+expect("1,000/10/20", "= 5")
+expect("5000-20-30", "= 4950")
+expect("2026-13-01", "= 2012")
+expect("13/13/2026", "= 1/2026", "≈ 0.000493583")
+expect("10/6/202", "= 5/606", "≈ 0.00825083")
+expect("2*10/6/2026", "= 5/3039", "≈ 0.00164528")
+expect("10/6/2026 + 3", "= 18239/6078", "≈ 3.00082")
 expect("2 x + 3 x", "= 5x")
 expect("F=kq/r^2, r=?", "r = ±√(kq/F)")
 
@@ -1163,7 +1193,9 @@ for (typed, want) in [("sin(x)^2+cos(x)^2", "= 1"), ("1-sin(x)^2", "= cos(x)²")
     if let want, got != want { failures += 1; print("FAIL \(typed)\n  want \(want)\n  got  \(got ?? "nil")") }
 }
 for typed in ["sin(x)", "tan(x)", "sin(x)+cos(x)", "sin(x)^2", "x+sin(x)", "sin x^2 + cos x^2"] {
-    if let got = Solver.solve(typed) { failures += 1; print("FAIL \(typed) should show nothing, shows \(got.exact)") }
+    // Nothing is simpler, so it is drawn as the curve it is.
+    let got = Solver.solve(typed)
+    if got?.exact.hasPrefix("Curve through") != true { failures += 1; print("FAIL \(typed) should be drawn, shows \(got?.exact ?? "nil")") }
 }
 
 // A bracket that was meant to start earlier
@@ -1440,6 +1472,24 @@ expect(#"\begin{aligned}b'_0 &= b_0\oplus M\\ s_0 &= a_0\oplus b'_0\oplus M\end{
        "a_0, b_0, M → b′_0, s_0", "3 gates; a truth table of 8 rows")
 expect("\\begin{aligned}\nA>B &= (a_1\\land\\neg b_1)\\lor\n((a_1\\leftrightarrow b_1)\\land a_0\\land\\neg b_0)\\\\\nA=B &= (a_1\\leftrightarrow b_1)\\land(a_0\\leftrightarrow b_0)\\\\\nA<B &= (\\neg a_1\\land b_1)\\lor\n((a_1\\leftrightarrow b_1)\\land\\neg a_0\\land b_0)\n\\end{aligned}",
        "a_1, a_0, b_1, b_0 → A>B, A=B, A<B", "13 gates; a truth table of 16 rows")
+// Wrapped in \[ \], \( \) or $ $, and gates written as functions of their inputs, NAND(A, B), plain or
+// in LaTeX; a call needs two inputs and a signal, so that brackets after a word and xor(12,10) are as before.
+expect("\\[\n\\begin{aligned}\nN_1 &= \\neg(A\\land B)\\\\\nN_2 &= \\neg(A\\land N_1)\\\\\nN_3 &= \\neg(B\\land N_1)\\\\\nS &= \\neg(N_2\\land N_3)\\\\\nC &= \\neg(N_1\\land N_1)\n\\end{aligned}\n\\]",
+       "A, B → N_1, N_2, N_3, S, C", "10 gates; a truth table of 4 rows")
+expect("\\[\n\\begin{aligned}\nN_1 &= \\operatorname{NAND}(A,B)\\\\\nN_2 &= \\operatorname{NAND}(A,N_1)\\\\\nN_3 &= \\operatorname{NAND}(B,N_1)\\\\\nS &= \\operatorname{NAND}(N_2,N_3)\\\\\nC &= \\operatorname{NAND}(N_1,N_1)\n\\end{aligned}\n\\]",
+       "A, B → N_1, N_2, N_3, S, C", "5 gates; a truth table of 4 rows")
+expect("N1 = NAND(A,B), N2 = NAND(A,N1), N3 = NAND(B,N1), S = NAND(N2,N3), C = NAND(N1,N1)", "A, B → N_1, N_2, N_3, S, C", "5 gates; a truth table of 4 rows")
+expect("$A \\oplus B$", "Q = Σm(1, 2)", "True in 2 of 4 rows; simplest, (¬A ∧ B) ∨ (A ∧ ¬B)")
+expect("\\(A \\land B\\)", "Q = Σm(3)", "True in 1 of 4 rows; simplest, A ∧ B")
+expect("nand(A,B)", "Q = Σm(0, 1, 2)", "True in 3 of 4 rows; simplest, ¬A ∨ ¬B")
+expect("NOR(A, B)", "Q = Σm(0)", "True in 1 of 4 rows; simplest, ¬A ∧ ¬B")
+expect("Q = AND(A, NOT(B))", "Q = Σm(2)", "True in 1 of 4 rows; simplest, A ∧ ¬B")
+expect("AND(A or B, C)", "Q = Σm(3, 5, 7)", "True in 3 of 8 rows; simplest, (A ∧ C) ∨ (B ∧ C)")
+expect("NAND(A,B,C)", "Q = Σm(0, 1, 2, 3, 4, 5, 6)", "True in 7 of 8 rows; simplest, ¬A ∨ ¬B ∨ ¬C")
+expect("XNOR(A,B,C)", "Q = Σm(0, 3, 5, 6)", "True in 4 of 8 rows; simplest, (¬A ∧ ¬B ∧ ¬C) ∨ (¬A ∧ B ∧ C) ∨ (A ∧ ¬B ∧ C) ∨ (A ∧ B ∧ ¬C)")
+expect("implies(p, q)", "Q = Σm(0, 1, 3)", "True in 3 of 4 rows; simplest, ¬p ∨ q")
+expect("A and (B or C)", "Q = Σm(5, 6, 7)", "True in 3 of 8 rows; simplest, (A ∧ B) ∨ (A ∧ C)")
+expect("xor(1,0)", "= 1")
 expect("F=m!a", nil)
 expect("3+1=4 || 3=1", "True", "3 + 1 = 4 is True; 3 = 1 is False.")
 // A limit with a letter in it, read from the series; a\sin x is a times sin x, not the arcsine.
@@ -1477,7 +1527,7 @@ expectDetails("(2x^2+1/(ax^2))^9", "(2x² + 1/(ax²))⁹", [("Applying the binom
                ("Writing the coefficients ⁹C_k, row 9 of Pascal's triangle", "1, 9, 36, 84, 126, 126, 84, 36, 9, 1"),
                ("Substituting a = 2x², b = 1/(ax²)", "= (2x²)⁹ + 9·(2x²)⁸·(1/(ax²)) + 36·(2x²)⁷·(1/(ax²))² + … + (1/(ax²))⁹"),
                ("Working out each term", "= 512x¹⁸ + 2304x¹⁴/a + 4608x¹⁰/a² + 5376x⁶/a³ + 4032x²/a⁴ + 2016/(x²a⁵) + 672/(x⁶a⁶) + 144/(x¹⁰a⁷) + 18/(x¹⁴a⁸) + 1/(x¹⁸a⁹)")])
-expect("sin x^2 + cos x^2", nil)
+expect("sin x^2 + cos x^2", "Curve through (0, 1)", approxAny: true)   // sin(x²) + cos(x²), and not 1
 expect("E=h*5e14", "Insufficient information", "A value is required for E or h.")
 expectCopy("mg*1.2+1/2mv^2,m=55,v=0.9", "669.075")
 expect("12=1.8+4vcos(theta), theta=30°", "v ≈ 2.94449", "Taking θ = 30°")

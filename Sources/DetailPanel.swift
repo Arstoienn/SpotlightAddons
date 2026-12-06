@@ -1016,11 +1016,39 @@ struct Plot: View {
                     // view as the axes at every frame, so that they never part, moving or still.
                     Canvas { context, _ in
                         context.clip(to: Path(plot))
+                        // Dashes grow and shrink with the curve, so that each stays on the same stretch of it
+                        // as the graph is zoomed, and are halved or doubled in number when that would
+                        // make them half as long again as they should be, or too short.
+                        let unit = Double(plot.width) / span(xs), size = Dashes.size(unit)
                         for (i, curve) in graph.curves.enumerated() {
-                            let (paths, phase) = paths(curve.shape, plot, xs, ys)
-                            for path in paths {
-                                context.stroke(path, with: .color(Color.primary.opacity(style(i).opacity)),
-                                               style: StrokeStyle(lineWidth: 2, lineCap: .butt, lineJoin: .round, dash: style(i).dash, dashPhase: phase))
+                            let dash = style(i).dash.map { $0 * size }, opacity = style(i).opacity
+                            func stroke(_ context: GraphicsContext, _ paths: [(path: Path, phase: CGFloat)], _ strength: Double) {
+                                for (path, phase) in paths {
+                                    context.stroke(path, with: .color(Color.primary.opacity(opacity * strength)),
+                                                   style: StrokeStyle(lineWidth: 2, lineCap: .butt, lineJoin: .round, dash: dash, dashPhase: phase.remainder(dividingBy: max(1, dash.reduce(0, +)))))
+                                }
+                            }
+                            guard case .function(let f) = curve.shape, let shading = Shading.of(f, xs, ys, width: Double(plot.width)) else {
+                                stroke(context, paths(curve.shape, plot, xs, ys, dashed: !dash.isEmpty), 1)
+                                continue
+                            }
+                            // Too close together to be told apart: shaded, the lines fading out (Shading).
+                            func across(_ x: Double) -> CGFloat { plot.minX + (x - xs.lowerBound) / span(xs) * plot.width }
+                            var region = Path()
+                            for outline in shading.outlines(ys, least: 2 * span(ys) / Double(plot.height)) {
+                                region.addLines(outline.map { CGPoint(x: across(Double($0.x)), y: plot.minY + (ys.upperBound - Double($0.y)) / span(ys) * plot.height) })
+                                region.closeSubpath()
+                            }
+                            let lined = shading.lined.flatMap { x -> [(path: Path, phase: CGFloat)] in
+                                let shown = max(x.lowerBound, xs.lowerBound)...max(min(x.upperBound, xs.upperBound), max(x.lowerBound, xs.lowerBound))
+                                return shown.upperBound > shown.lowerBound ? paths(curve.shape, plot, xs, ys, dashed: !dash.isEmpty, only: shown) : []
+                            }
+                            for stretch in shading.stretches {
+                                var part = context
+                                let x0 = across(stretch.xs.lowerBound)
+                                part.clip(to: Path(CGRect(x: x0, y: plot.minY, width: across(stretch.xs.upperBound) - x0, height: plot.height)))
+                                part.fill(region, with: .color(Color.primary.opacity(0.3 * opacity * (1 - stretch.lines))))
+                                if stretch.lines > 0 { stroke(part, lined, stretch.lines) }
                             }
                         }
                         if graph.points.count <= 4 { label(&context, plot, xs, ys) }
@@ -1151,41 +1179,23 @@ struct Plot: View {
         RunLoop.main.add(timer, forMode: .common)
     }
 
-    // A curve as paths on the plot, in screen points, with where its dash begins. A function is sampled
-    // across the width at every point and a half, broken where it jumps or is undefined; its dash is
-    // measured from x = 0 along the curve, so that moving the graph moves the dashes with it rather than
-    // along it. Points given are joined in order, the dash from the first. A vertical line spans the plot.
-    private func paths(_ shape: Graph.Curve.Shape, _ plot: CGRect, _ xs: ClosedRange<Double>, _ ys: ClosedRange<Double>) -> ([Path], CGFloat) {
+    // A curve as paths on the plot, in screen points, each with where its dash begins. A function is
+    // traced as its branches (Trace.swift), broken where it jumps or is undefined. A dash is measured
+    // along the curve from a point of it that does not depend on the view (Dashes), so that moving or
+    // zooming the graph moves the dashes with it rather than along it. Points given are joined in
+    // order, the dash from the first. A vertical line spans the plot.
+    private func paths(_ shape: Graph.Curve.Shape, _ plot: CGRect, _ xs: ClosedRange<Double>, _ ys: ClosedRange<Double>,
+                       dashed: Bool, only: ClosedRange<Double>? = nil) -> [(path: Path, phase: CGFloat)] {
         func at(_ x: Double, _ y: Double) -> CGPoint {
             CGPoint(x: plot.minX + (x - xs.lowerBound) / span(xs) * plot.width, y: plot.minY + (ys.upperBound - y) / span(ys) * plot.height)
         }
-        let height = span(ys)
+        func path(_ points: [CGPoint]) -> Path { var path = Path(); path.addLines(points); return path }
+        let samples = max(200, Int(plot.width * 1.5))
         switch shape {
         case .function(let f):
-            let n = max(200, Int(plot.width * 1.5))
-            var paths: [Path] = [], path = Path(), previous: (Double, CGPoint)?
-            for i in 0...n {
-                let x = xs.lowerBound + span(xs) * Double(i) / Double(n), y = f(x)
-                guard y.isFinite else { if !path.isEmpty { paths.append(path) }; path = Path(); previous = nil; continue }
-                // Far off the plot only needs to be off it.
-                let p = at(x, min(max(y, ys.lowerBound - height), ys.upperBound + height))
-                if let (py, _) = previous, abs(y - py) > height * 3 { paths.append(path); path = Path(); previous = nil }
-                if previous == nil { path.move(to: p) } else { path.addLine(to: p) }
-                previous = (y, p)
-            }
-            if !path.isEmpty { paths.append(path) }
-            // From x = 0 to where the drawing begins, along the curve on the screen.
-            var phase: CGFloat = 0, last: CGPoint?
-            let steps = 300
-            for k in 0...steps {
-                let x = xs.lowerBound * Double(k) / Double(steps)
-                let y = f(x)
-                guard y.isFinite else { last = nil; continue }
-                let p = at(x, min(max(y, ys.lowerBound - height), ys.upperBound + height))
-                if let last { phase += hypot(p.x - last.x, p.y - last.y) }
-                last = p
-            }
-            return (paths, xs.lowerBound >= 0 ? phase : -phase)
+            let part = only ?? xs, samples = max(50, Int(Double(samples) * span(part) / span(xs)))
+            guard dashed else { return Trace.branches(f, part, ys, samples: samples).map { (path($0.points.map { at($0.x, $0.y) }), 0) } }
+            return Dashes.runs(f, part, ys, samples: samples, beyond: only == nil ? 1 : 0.1, at: at).map { (path($0.points), $0.offset) }
         case .samples(let given):
             var paths: [Path] = [], path = Path()
             for p in given {
@@ -1194,15 +1204,18 @@ struct Plot: View {
                 if path.isEmpty { path.move(to: q) } else { path.addLine(to: q) }
             }
             if !path.isEmpty { paths.append(path) }
-            return (paths, 0)
+            return paths.map { ($0, 0) }
         case .vertical(let x):
             var path = Path()
             path.move(to: CGPoint(x: at(x, 0).x, y: plot.minY)); path.addLine(to: CGPoint(x: at(x, 0).x, y: plot.maxY))
-            return ([path], at(0, ys.upperBound).y - at(0, 0).y)
+            return [(path, at(0, ys.upperBound).y - at(0, 0).y)]
         case .implicit(let g):
-            var path = Path()
-            for line in Contour.lines(g, xs, ys) { path.addLines(line.map { at($0.x, $0.y) }) }
-            return ([path], 0)
+            let grid = Contour.grid(xs, ys)
+            return Contour.lines(g, grid.xs, grid.ys, columns: grid.columns, rows: grid.rows).flatMap { line -> [(path: Path, phase: CGFloat)] in
+                guard dashed else { return [(path(line.map { at($0.x, $0.y) }), 0)] }
+                let run = Dashes.run(line, at: at)
+                return [(path(run.points), run.offset)]
+            }
         }
     }
 
@@ -1306,70 +1319,6 @@ struct Plot: View {
         let width = max(Double(box.width), Double(box.height) / aspect), height = width * aspect
         return ((Double(box.midX) - width / 2)...(Double(box.midX) + width / 2),
                 (Double(box.midY) - height / 2)...(Double(box.midY) + height / 2))
-    }
-}
-
-// Traces g(x, y) = 0 across a rectangle by marching squares: g is sampled on a grid, the curve
-// crosses each cell edge whose ends differ in sign, at the point found by interpolating, and the
-// crossings in a cell are joined. Neighbouring cells share their edges, so the pieces join up
-// into whole lines, which keeps a dashed line's dashes even.
-enum Contour {
-    static func lines(_ g: (Double, Double) -> Double, _ xs: ClosedRange<Double>, _ ys: ClosedRange<Double>,
-                      columns: Int = 160, rows: Int = 100) -> [[CGPoint]] {
-        let dx = (xs.upperBound - xs.lowerBound) / Double(columns), dy = (ys.upperBound - ys.lowerBound) / Double(rows)
-        var v = [[Double]](repeating: [Double](repeating: 0, count: columns + 1), count: rows + 1)
-        for j in 0...rows { for i in 0...columns { v[j][i] = g(xs.lowerBound + Double(i) * dx, ys.lowerBound + Double(j) * dy) } }
-
-        // Each crossing is named by its edge: horizontal edges even, vertical odd.
-        var at: [Int: CGPoint] = [:]
-        var links: [Int: [Int]] = [:]
-        func crossing(_ i: Int, _ j: Int, horizontal: Bool) -> Int? {
-            let (a, b) = horizontal ? (v[j][i], v[j][i + 1]) : (v[j][i], v[j + 1][i])
-            guard a.isFinite, b.isFinite, (a < 0) != (b < 0) else { return nil }
-            let id = (j * (columns + 1) + i) * 2 + (horizontal ? 0 : 1)
-            if at[id] == nil {
-                let f = a / (a - b)
-                let x = xs.lowerBound + (Double(i) + (horizontal ? f : 0)) * dx
-                let y = ys.lowerBound + (Double(j) + (horizontal ? 0 : f)) * dy
-                at[id] = CGPoint(x: x, y: y)
-            }
-            return id
-        }
-        func link(_ a: Int, _ b: Int) {
-            links[a, default: []].append(b)
-            links[b, default: []].append(a)
-        }
-        for j in 0..<rows {
-            for i in 0..<columns {
-                let bottom = crossing(i, j, horizontal: true), top = crossing(i, j + 1, horizontal: true)
-                let left = crossing(i, j, horizontal: false), right = crossing(i + 1, j, horizontal: false)
-                let found = [bottom, right, top, left].compactMap { $0 }
-                if found.count == 2 {
-                    link(found[0], found[1])
-                } else if found.count == 4, let bottom, let right, let top, let left {
-                    // A saddle: the value at the middle says which way the two pieces bend.
-                    let centre = (v[j][i] + v[j][i + 1] + v[j + 1][i] + v[j + 1][i + 1]) / 4
-                    if (centre < 0) == (v[j][i] < 0) { link(bottom, right); link(top, left) } else { link(bottom, left); link(top, right) }
-                }
-            }
-        }
-
-        // Walk the joins: open lines from their ends first, then whatever is left, which is loops.
-        var seen: Set<Int> = []
-        var out: [[CGPoint]] = []
-        let starts = links.keys.filter { links[$0]!.count == 1 } + links.keys.filter { links[$0]!.count != 1 }
-        for start in starts where !seen.contains(start) {
-            var line: [CGPoint] = []
-            var current: Int? = start
-            while let c = current, !seen.contains(c) {
-                seen.insert(c)
-                line.append(at[c]!)
-                current = links[c]?.first { !seen.contains($0) }
-            }
-            if let first = links[start], first.count == 2, let close = at[start], line.count > 2 { line.append(close) }
-            if line.count > 1 { out.append(line) }
-        }
-        return out
     }
 }
 

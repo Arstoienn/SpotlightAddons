@@ -337,12 +337,13 @@ struct Evaluation {
     }
 
     // Whether it is a word given a plain number, cost = 90, where the word has a function's name
-    // in it and would otherwise be read as cos t.
+    // in it and would otherwise be read as cos t. sinx = 0, and sin2x, are the sine of x, and no word.
     static func namesNumber(_ input: String) -> Bool {
         let parts = input.split(separator: "=", omittingEmptySubsequences: false)
         guard parts.count == 2 else { return false }
         let name = parts[0].trimmingCharacters(in: .whitespaces)
         guard name.range(of: "^[A-Za-z][A-Za-z0-9]+$", options: .regularExpression) != nil,
+              name.range(of: "^(sin|cos|tan|sec|csc|cot|ln|log)[0-9]*x$", options: .regularExpression) == nil,
               let tokens = try? Parser.tokenize(name), tokens.contains(where: { if case .function = $0 { true } else { false } }),
               let value = try? Parser.constant(String(parts[1])) else { return false }
         return !isWork(value)
@@ -455,8 +456,7 @@ enum Prose {
         if Conversion.parse(input) != nil || Algebra.parse(input) != nil { return false }
         // A single $ is a price; a pair is LaTeX's brackets.
         if input.filter({ $0 == "$" }).count == 1 { return true }
-        // Dates, 2026-10-06 and 10/6/2026.
-        if input.range(of: "\\d{4}-\\d{1,2}-\\d{1,2}|\\d{1,2}/\\d{1,2}/\\d{2,4}", options: .regularExpression) != nil { return true }
+        if date(input) { return true }
         // A number with noughts in front of it is a code, not a quantity: 007.
         if input.range(of: "^\\s*0[0-9]+\\s*$", options: .regularExpression) != nil { return true }
 
@@ -496,6 +496,25 @@ enum Prose {
             }
         }
         return zip(runs, runs.dropFirst()).contains { ($1.spaceBefore) && (word($0.text) || word($1.text)) }
+    }
+
+    // A date, 2026-10-06 or 10/6/2026, is a day and a month that can be a day and a month, with a year
+    // of two or four digits, standing on its own: neither part of a longer number, as 44/64/27 is of
+    // 4444/64/27 and 00/10/20 of 100/10/20, nor a term of a sum, as in 2*10/6/2026. Hence those are
+    // worked, and so are 4/64/27 and 5000-20-30, there being no 64th month and no 20th month.
+    private static let datePattern = try! NSRegularExpression(pattern:
+        "(?<![0-9.+\\-*/×÷^(=])(?:([0-9]{4})-([0-9]{1,2})-([0-9]{1,2})|([0-9]{1,2})/([0-9]{1,2})/(?:[0-9]{4}|[0-9]{2}))(?![0-9.+\\-*/×÷^)!%=])")
+
+    static func date(_ input: String) -> Bool {
+        // 10/6/2026 + 3 is a sum as 10/6/2026+3 is, whatever the spaces.
+        let compact = input.filter { !$0.isWhitespace }
+        return datePattern.matches(in: compact, range: NSRange(compact.startIndex..., in: compact)).contains { match in
+            func part(_ i: Int) -> Int? { Range(match.range(at: i), in: compact).flatMap { Int(compact[$0]) } }
+            if let month = part(2), let day = part(3) { return (1...12).contains(month) && (1...31).contains(day) }
+            guard let a = part(4), let b = part(5) else { return false }
+            // Month first or day first, as the two are written on either side of the Atlantic.
+            return (1...12).contains(a) && (1...31).contains(b) || (1...12).contains(b) && (1...31).contains(a)
+        }
     }
 }
 
@@ -635,6 +654,20 @@ extension Prose {
             }
         }
         rewrite(&s, "mod") { $0.count == 2 ? "((\($0[0]))%(\($0[1])))" : nil }
+        // The functions that are a few symbols written long: factorial(5) is 5!, degrees(π) is 180,
+        // pow(2, 10) is 2^10, and clamp(x, lo, hi) is min(max(x, lo), hi).
+        s = s.replacingOccurrences(of: "Γ\\(", with: "tgamma(", options: .regularExpression)
+        s = s.replacingOccurrences(of: "(?<![A-Za-z0-9_])([0-9]+)\\s+choose\\s+([0-9]+)(?![A-Za-z0-9_])", with: "($1)⒞($2)", options: [.regularExpression, .caseInsensitive])
+        let oneArgument: [(String, (String) -> String)] = [
+            ("factorial", { "((\($0))!)" }), ("fact", { "((\($0))!)" }),
+            ("degrees", { "((\($0))*180/pi)" }), ("radians", { "((\($0))*pi/180)" }),
+            ("sqr", { "((\($0))^2)" }), ("square", { "((\($0))^2)" }), ("cube", { "((\($0))^3)" }),
+            ("recip", { "(1/(\($0)))" }), ("exp2", { "(2^(\($0)))" }), ("exp10", { "(10^(\($0)))" }),
+        ]
+        for (name, make) in oneArgument { rewrite(&s, name) { $0.count == 1 ? make($0[0]) : nil } }
+        rewrite(&s, "pow") { $0.count == 2 ? "((\($0[0]))^(\($0[1])))" : nil }
+        rewrite(&s, "logb") { $0.count == 2 ? "((\($0[0]))⒧(\($0[1])))" : nil }
+        rewrite(&s, "clamp") { $0.count == 3 ? "(((\($0[0]))↓(\($0[2])))↑(\($0[1])))" : nil }
         // =2+2, and 2+2= or 2+2=? : the answer asked for. Not x=? , which names a letter.
         let trimmed = s.trimmingCharacters(in: .whitespaces)
         if trimmed.hasPrefix("="), trimmed.dropFirst().contains(where: { $0.isNumber }), trimmed.dropFirst().contains(where: { "+-*/^%()!".contains($0) }), !trimmed.dropFirst().contains("=") {

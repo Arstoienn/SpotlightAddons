@@ -18,7 +18,8 @@ Opening Spotlight Add-ons itself, from Spotlight or Finder, opens the preference
   `f(x) = sin x`, `x^2 + y^2 = 5`. The card says what it is (a straight line with its gradient and intercept,
   a parabola with its vertex, a circle with its centre and radius, an ellipse with its semi-axes, or a curve
   with its turning points), and the working finds where it crosses the axes. Other letters make it a formula,
-  which is turned round instead.
+  which is turned round instead; where one of them is only ever an angle, `csc(theta) = x`, `r = 2cos(theta) + 1`,
+  it is drawn as well, the angle across. `sinx` by itself is drawn as y = sin x.
 - **Inequalities** in one letter, alone or together: `x^2>4`, `1<x<5`, `x>1 && x<5`.
 - **Arithmetic**, with the functions of a calculator, percentages, whole numbers written out in full,
   complex numbers, statistics and distributions, matrices and vectors, and sequences.
@@ -287,6 +288,10 @@ said to be equal, `not (A and B) = not A or not B`, are compared row by row: Tru
 | `nand`, `nor`, `xnor`, `↑`, `↓`, `⊙` | the gates with a circle on their output |
 | `implies`, `→`, `\implies`; `iff`, `↔`, `\iff` | if, and if and only if |
 
+A gate may also be written as a function of its inputs, as simulators write it: `NAND(A, B)`, `AND(A, NOT(B))`,
+`XOR(A, B, C)`, `\operatorname{NAND}(A,B)`. With three inputs or more, NAND, NOR and XNOR are the negation of the AND,
+OR and XOR of them all. LaTeX may be wrapped in `\[ \]`, `\( \)` or `$ $`, as it is copied.
+
 `¬` binds tightest, then `∧`, `⊕`, `∨`, and `→` loosest. `a0` is a with 0 below it, as `a_0` is. The marks that are
 arithmetic too (`+`, `*`, `^`, `!`, `'`) are read as logic only beside a word or a sign that says it is logic, or after
 `truth table`: `truth table A'B + AB'`. A circuit with feedback, as a latch has, is not worked through.
@@ -384,7 +389,7 @@ The top of the panel is the card itself, so opening it moves nothing. Below it:
   panel; at any other time Return is Spotlight's.
 - **Solutions**: exact and decimal, each copied by a click, as the working is.
 - **Graph**: each side of an equation, or each equation of a system, as its own line, crossing at
-  the solutions; a curve with its intercepts, turning points and centre marked. Drag to move, pinch or use + and − to zoom, double-click to reset; scrolling scrolls the panel.
+  the solutions; a curve with its intercepts, turning points and centre marked. Lines too close together to be told apart fade into the region they cover. Drag to move, pinch or use + and − to zoom, double-click to reset; scrolling scrolls the panel.
 
 ### Design rules
 

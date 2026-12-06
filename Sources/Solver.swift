@@ -221,7 +221,7 @@ indirect enum Expr {
         case .num, .constant, .unknown, .index: return false
         case .neg(let a): return a.mayBeUndefined
         case .call(let f, let a):
-            let everywhere = ["sin", "cos", "exp", "abs", "sinh", "cosh", "tanh", "atan", "asinh", "cbrt", "floor", "ceil", "round", "trunc", "frac", "sign"]
+            let everywhere = ["sin", "cos", "exp", "abs", "sinh", "cosh", "tanh", "atan", "asinh", "cbrt", "floor", "ceil", "round", "trunc", "frac", "sign", "erf", "erfc", "sech", "csch"]
             return a.mayBeUndefined || (a.hasUnknown && !everywhere.contains(f.replacingOccurrences(of: "°", with: "")))
         case .op(let o, let a, let b):
             if a.mayBeUndefined || b.mayBeUndefined { return true }
@@ -564,7 +564,8 @@ enum Lists {
 enum Functions {
     static let names = ["sqrt", "asin", "acos", "atan", "sin", "cos", "tan", "exp", "abs", "log", "ln",
                         "sinh", "cosh", "tanh", "asinh", "acosh", "atanh", "cbrt", "floor", "ceil", "round", "trunc", "sign",
-                        "frac", "fib", "totient", "nextprime", "lg", "lb", "conj", "arg", "real", "imag", "sec", "csc", "cot", "cis"] + Lists.names
+                        "frac", "fib", "totient", "nextprime", "lg", "lb", "conj", "arg", "real", "imag", "sec", "csc", "cot", "cis",
+                        "sech", "csch", "coth", "acot", "asec", "acsc", "erf", "erfc", "tgamma"] + Lists.names
 
     static func apply(_ f: String, _ v: Double) -> Double {
         // sin° takes degrees and asin° gives them.
@@ -589,6 +590,15 @@ enum Functions {
         case "sec": return 1 / apply("cos", v)
         case "csc": return 1 / apply("sin", v)
         case "cot": return 1 / apply("tan", v)
+        case "sech": return 1 / cosh(v)
+        case "csch": return 1 / sinh(v)
+        case "coth": return 1 / tanh(v)
+        case "acot": return v == 0 ? .pi / 2 : atan(1 / v)
+        case "asec": return acos(1 / v)
+        case "acsc": return asin(1 / v)
+        case "erf": return erf(v)
+        case "erfc": return erfc(v)
+        case "tgamma": return tgamma(v)
         case "conj", "real": return v
         case "arg": return v >= 0 ? 0 : .pi
         case "imag": return 0
@@ -1009,7 +1019,10 @@ enum Parser {
     static func tokenize(_ input: String) throws -> [Token] {
         let replacements: [(String, String)] = [
             ("×", "*"), ("·", "*"), ("÷", "/"), ("−", "-"), ("⁻¹", "^-1"), ("²", "^2"), ("³", "^3"), ("π", "pi"), ("√", "sqrt"), ("∛", "cbrt"),
+            ("⌈", "ceil("), ("⌉", ")"), ("⌊", "floor("), ("⌋", ")"),
             ("arcsin", "asin"), ("arccos", "acos"), ("arctan", "atan"),
+            ("arccot", "acot"), ("arcsec", "asec"), ("arccsc", "acsc"),
+            ("ceiling", "ceil"), ("signum", "sign"), ("sgn", "sign"), ("fract", "frac"),
         ]
         // Capitals are kept: G is not g, and E is a letter where e is Euler's number.
         var s = input
