@@ -463,10 +463,11 @@ Requires macOS 26 (it uses Liquid Glass and Swift Charts), Swift 6 and Xcode's c
 It is signed with your Apple Development identity when there is one, so the Accessibility
 permission survives a rebuild.
 
-Built and used on macOS 26.5.1 (25F80) with Xcode 26.5 and Swift 6.3.2, on Apple silicon. It has
-not been tried on anything else. It leans on how Spotlight happens to behave in that version: the
-window it draws itself in and the search field as Accessibility gives it. A later macOS may change
-either, and the card would then need looking at again.
+Built and used on macOS 26.5.1 (25F80), and on macOS 27.3.1 (26C91) with the new Siri on, where
+Spotlight's panel belongs to the Siri app, on Apple silicon. It has not been tried on anything else.
+It leans on how Spotlight happens to behave in those versions: the app that holds it, the window it
+draws itself in and the search field as Accessibility gives it. A later macOS may change any of them,
+and the card would then need looking at again.
 
 Spotlight's own calculator answers arithmetic as well. With both on, a sum gets two answers; turn
 one off, Spotlight's in System Settings › Spotlight, or this one's in its settings.

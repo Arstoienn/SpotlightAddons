@@ -220,7 +220,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         modeWatch = Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { [weak self] timer in
             guard let self else { return timer.invalidate() }
             guard (SpotlightWatcher.alpha() ?? 0) > 0.5 else { timer.invalidate(); modeWatch = nil; return }
-            guard watcher.searching(), let width = watcher.geometry()?.placement.width else { lastWidth = nil; return }
+            guard watcher.searching(), let place = watcher.geometry()?.placement, place.settled else { lastWidth = nil; return }
+            let width = place.width
             defer { lastWidth = width }
             guard width == lastWidth else { return }
             timer.invalidate()
@@ -303,6 +304,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         guard let placement, let now = SpotlightWatcher.panel(placement) else { return retarget() }
         if now.alpha < 0.05 || (now.alpha < 0.95 && now.alpha < lastAlpha) { return lost("Spotlight's window at \(now.alpha)") }
         lastAlpha = now.alpha
+        if placement.rect != nil { self.placement?.rect = now.rect }
         // Spotlight wider or narrower, as it is in Applications and back from it: the card as wide as it
         // is now, measured again, and not the width it had when the card came up.
         if let width = lastWindowWidth, abs(now.windowWidth - width) > 0.5, let geometry = watcher.geometry() {

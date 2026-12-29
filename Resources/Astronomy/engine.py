@@ -17,6 +17,9 @@ from scipy.ndimage import shift as image_shift
 import erfa
 warnings.filterwarnings('ignore', category=iers.IERSWarning)
 iers.conf.auto_download = False
+# Nothing newer is ever downloaded, so the bundled table's predictions are used however old they are;
+# otherwise Astropy refuses them after 30 days, and everything seen from a place on Earth fails.
+iers.conf.auto_max_age = None
 KERNEL=Path(__file__).with_name('de440s.bsp')
 if not KERNEL.exists(): KERNEL=Path(__file__).resolve().parents[2]/'build/astronomy-data/de440s.bsp'
 EPHEMERIS_NAME='JPL DE440s' if KERNEL.exists() else 'ERFA builtin (reduced precision)'

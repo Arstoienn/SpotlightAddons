@@ -27,6 +27,11 @@ class AstronomyEngineTests(unittest.TestCase):
         for query,expected,tol in checks:
             with self.subTest(query=query): self.assertTrue(math.isclose(self.value(query),expected,rel_tol=tol,abs_tol=tol*1e-5))
         self.assertAlmostEqual(self.value('surface_gravity(earth)'),9.820302293,places=6)
+    def test_sky_map_does_not_expire(self):
+        # The bundled Earth-orientation table grows old, and is used all the same, past its end too.
+        self.assertIsNone(e.iers.conf.auto_max_age)
+        for at in ('1990-01-01T12:00:00','2027-10-01T12:00:00','2040-01-01T12:00:00'):
+            with self.subTest(at=at): self.assertTrue(e.run('sky_map({longitude:121.56 deg,latitude:25.03 deg},"%s")'%at)['ok'])
     def test_physical_invariants(self):
         self.assertAlmostEqual(self.value('escape_velocity(earth)')**2,2*e.G*e.M('earth')/e.R('earth'),places=6)
         p=self.value('kepler_third_law(1 AU,sun)'); self.assertAlmostEqual(p/86400,365.256898384,places=5)

@@ -11,10 +11,21 @@ final class SpotlightWatcher {
 
     private var observer: AXObserver?
     private var app: AXUIElement?
-    private var pid: pid_t = 0   // the Spotlight followed, 0 for none
+    private var pid: pid_t = 0 { didSet { Self.followed = pid } }   // the Spotlight followed, 0 for none
     private var field: AXUIElement?
     private var lastLook = Date.distantPast
     private var running: NSKeyValueObservation?
+
+    // The apps that can hold Spotlight's search field, the first one running being followed. Up to
+    // macOS 26 it is Spotlight itself; from macOS 27, where the new Siri is on, macOS keeps Spotlight
+    // from starting and the same panel and field belong to the Siri app, whose windows are named Siri.
+    private static let siri = "com.apple.campo"
+    private static let hosts = ["com.apple.Spotlight", siri]
+    private static func host() -> NSRunningApplication? {
+        hosts.lazy.compactMap { NSRunningApplication.runningApplications(withBundleIdentifier: $0).first }.first
+    }
+    private static var followed: pid_t = 0   // the process whose windows are Spotlight's, 0 for none
+    private var inSiri = false   // whether the one followed is the Siri app
 
     func start() {
         // Spotlight is restarted now and then, by itself and by `killall Spotlight`; follow the new
@@ -29,7 +40,7 @@ final class SpotlightWatcher {
     // Spotlight is no longer the one followed: it has quit, or come back as another process. It can
     // be missing from the list for a moment while it is still running, which is no change.
     private func follow() {
-        let now = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.Spotlight").first?.processIdentifier ?? 0
+        let now = Self.host()?.processIdentifier ?? 0
         if now == pid || (now == 0 && pid != 0 && kill(pid, 0) == 0) { return }
         attach()
     }
@@ -41,8 +52,8 @@ final class SpotlightWatcher {
         observer = nil
         field = nil
         pid = 0
-        guard let spotlight = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.Spotlight").first
-        else { return Log.note("Spotlight is not running") }
+        guard let spotlight = Self.host() else { return Log.note("Spotlight is not running") }
+        inSiri = spotlight.bundleIdentifier == Self.siri
 
         let pid = spotlight.processIdentifier
         let app = AXUIElementCreateApplication(pid)
@@ -66,7 +77,7 @@ final class SpotlightWatcher {
         self.pid = pid
         observer = created
         if let focused = element(app, kAXFocusedUIElementAttribute) { take(focused) }
-        Log.note("attached to Spotlight\(field == nil ? ", no search field yet" : "")")
+        Log.note("attached to Spotlight\(inSiri ? " in Siri" : "")\(field == nil ? ", no search field yet" : "")")
     }
 
     private func handle(_ element: AXUIElement, _ notification: String) {
@@ -79,7 +90,7 @@ final class SpotlightWatcher {
             // still the one being typed into: Spotlight can make a new one without a word.
             lastLook = Date()
             if let app, let focused = self.element(app, kAXFocusedUIElementAttribute), field.map({ !CFEqual($0, focused) }) ?? true,
-               string(focused, kAXRoleAttribute) == kAXTextFieldRole {
+               isSearchField(focused) {
                 Log.note("the search field was replaced")
                 take(focused)
             }
@@ -93,9 +104,18 @@ final class SpotlightWatcher {
     // Clipboard), where what is typed only narrows that list and is no question for the card. Each mode
     // puts its own name in the field as its placeholder, with a Back button beside it; searching, the
     // placeholder names Spotlight itself, in every language: Spotlight Search, Spotlight 搜尋.
+    // In Siri the placeholder is a space once anything is typed, in a mode or out of one, so there the
+    // Back button is looked for instead: it comes before the field in the panel, and only in a mode.
     func searching() -> Bool {
+        if inSiri { return !hasBackButton() }
         guard let field, let placeholder = string(field, kAXPlaceholderValueAttribute), !placeholder.isEmpty else { return true }
         return placeholder.localizedCaseInsensitiveContains("Spotlight")
+    }
+
+    private func hasBackButton() -> Bool {
+        guard let field, let holder = element(field, kAXParentAttribute), let panel = element(holder, kAXParentAttribute),
+              let parts = value(panel, kAXChildrenAttribute) as? [AXUIElement] else { return false }
+        return parts.prefix { !CFEqual($0, holder) }.contains { string($0, kAXRoleAttribute) == kAXButtonRole }
     }
 
     // What is selected in the search field, or where the caret is (a selection of nothing), in
@@ -129,11 +149,18 @@ final class SpotlightWatcher {
         return (v as! AXUIElement)
     }
 
+    // Siri has text fields of its own, for talking to it, which are no search: there the field must
+    // be the one named as Spotlight's.
+    private func isSearchField(_ element: AXUIElement) -> Bool {
+        string(element, kAXRoleAttribute) == kAXTextFieldRole
+            && (!inSiri || string(element, kAXIdentifierAttribute) == "SpotlightSearchField")
+    }
+
     // Opening, Spotlight moves focus to its search field and then straight on to its window, so
     // only a text field taking focus replaces the one followed; anything else leaves it be. A
     // closed Spotlight is noticed by its window fading out, not by focus.
     private func take(_ element: AXUIElement) {
-        guard string(element, kAXRoleAttribute) == kAXTextFieldRole else { return }
+        guard isSearchField(element) else { return }
         field = element
         if let observer {
             AXObserverAddNotification(observer, element, kAXSelectedTextChangedNotification as CFString, Unmanaged.passUnretained(self).toOpaque())
@@ -150,17 +177,39 @@ final class SpotlightWatcher {
     func geometry() -> (window: CGRect, field: CGRect, placement: Placement)? {
         guard let field else { return nil }
         let fieldFrame = frame(field)
-        let containing = Self.windows().filter { $0.bounds.contains(fieldFrame) }
+        if inSiri { return siriGeometry(fieldFrame) }
+        let containing = Self.windows().filter { $0.layer == Self.panelLayer && $0.bounds.contains(fieldFrame) }
         guard let window = containing.min(by: { $0.bounds.width * $0.bounds.height < $1.bounds.width * $1.bounds.height })
         else { return nil }
         let width = window.bounds.width - (fieldFrame.minX - window.bounds.minX > 80 ? 80 : 0)
         return (Self.panelRect(window.bounds, width), fieldFrame, Placement(window: window.id, width: width))
     }
 
+    // The same in Siri, whose one window is the panel itself while it is still, but fills the screen,
+    // the panel drawn somewhere within it, whenever the panel changes size, as it does at nearly every
+    // key. Then the panel is found from its field, which keeps its place in it; how far down the
+    // panel reaches is not known until the window is the panel again, so it is taken as the field's row.
+    private func siriGeometry(_ field: CGRect) -> (window: CGRect, field: CGRect, placement: Placement)? {
+        guard let window = Self.windows().filter({ $0.layer == Self.panelLayer }).max(by: { $0.alpha < $1.alpha }) else { return nil }
+        let settled = !Self.fillsScreen(window.bounds)
+        var rect = window.bounds
+        if !settled {
+            guard rect.contains(field) else { return nil }
+            rect = CGRect(x: field.minX.rounded() - 61, y: field.minY.rounded() - 11, width: field.width + 80, height: 57)
+        }
+        return (rect, field, Placement(window: window.id, width: rect.width, rect: rect, settled: settled))
+    }
+
+    private static func fillsScreen(_ bounds: CGRect) -> Bool {
+        NSScreen.screens.contains { abs($0.frame.width - bounds.width) < 1 || abs($0.visibleFrame.width - bounds.width) < 1 }
+    }
+
     // Which of Spotlight's windows holds the panel, and the panel's width.
     struct Placement {
         var window: CGWindowID
         var width: CGFloat
+        var rect: CGRect?   // in Siri, where the panel was last seen, which stands while its window fills the screen
+        var settled = true   // not measured while the panel was changing size
     }
 
     // The panel within a window of whichever size it is at the moment.
@@ -178,19 +227,26 @@ final class SpotlightWatcher {
               w[kCGWindowIsOnscreen as String] as? Bool == true,
               let b = w[kCGWindowBounds as String] as! CFDictionary?, let bounds = CGRect(dictionaryRepresentation: b)
         else { return nil }
-        return (panelRect(bounds, p.width), w[kCGWindowAlpha as String] as? Double ?? 0, bounds.width)
+        let alpha = w[kCGWindowAlpha as String] as? Double ?? 0
+        if let last = p.rect {
+            let rect = fillsScreen(bounds) ? last : bounds
+            return (rect, alpha, rect.width)
+        }
+        return (panelRect(bounds, p.width), alpha, bounds.width)
     }
 
     // How opaque Spotlight's panel is, or nil when it has none on screen. Closing, it fades out in
     // about 0.1 s, then leaves the invisible window up for another 0.7 s.
     static func alpha() -> Double? {
-        windows().filter { $0.layer == 23 }.map(\.alpha).max()
+        windows().filter { $0.layer == panelLayer }.map(\.alpha).max()
     }
+
+    private static let panelLayer = 23   // where the panel is, above ordinary windows, such as Siri's own
 
     static func windows() -> [(id: CGWindowID, bounds: CGRect, alpha: Double, layer: Int)] {
         let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] ?? []
         return list.compactMap { w in
-            guard w[kCGWindowOwnerName as String] as? String == "Spotlight",
+            guard followed != 0, (w[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value == followed,
                   let id = (w[kCGWindowNumber as String] as? NSNumber)?.uint32Value,
                   let b = w[kCGWindowBounds as String] as! CFDictionary?, let bounds = CGRect(dictionaryRepresentation: b)
             else { return nil }
