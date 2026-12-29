@@ -3,8 +3,17 @@ import Foundation
 // The registry is generated from the functions which actually execute, so completion and runtime
 // cannot drift. A persistent local worker imports scientific libraries once, off the UI thread.
 struct AstronomyMethod: Decodable {
+    // Somewhere to observe from, by name.
+    struct Place: Decodable {
+        let id: String; let name: String; let country: String; let keys: [String]
+        let latitude: Double; let longitude: Double; let zone: String
+        var detail: String {
+            func degrees(_ x: Double, _ positive: String, _ negative: String) -> String { String(format: "%.2f° ", abs(x)) + (x < 0 ? negative : positive) }
+            return (name == country ? "" : country + " · ") + degrees(latitude, "N", "S") + ", " + degrees(longitude, "E", "W")
+        }
+    }
     struct Parameter: Decodable {
-        let name: String; let kind: String; let required: Bool; let `default`: String?; let choices: [String]?
+        let name: String; let kind: String; let required: Bool; let `default`: String?; let choices: [String]?; let places: [Place]?
         var completion: Completion.Parameter { Completion.Parameter(name: name, kind: kind, choices: choices ?? []) }
     }
     let name: String
@@ -139,6 +148,8 @@ final class AstronomyEngine: @unchecked Sendable {
               let methods = try? JSONDecoder().decode([AstronomyMethod].self, from: data) else { return [] }
         return methods
     }()
+    // Everywhere there is a name for, to observe from or to tell the time in.
+    static let places: [AstronomyMethod.Place] = methods.lazy.flatMap(\.parameters).first { $0.kind == "observer" }?.places ?? []
     private let queue = DispatchQueue(label: "Astronomy.worker", qos: .userInitiated)
     private let lock = NSLock()
     private var cache: [String: Astronomy] = [:]
@@ -155,18 +166,25 @@ final class AstronomyEngine: @unchecked Sendable {
     // Tests use the same public parser and protocol synchronously; GUI work always runs on queue.
     static var synchronous = false
 
+    // now, 8pm and tomorrow are other times a minute later, and are worked out again then.
+    private static func key(_ text: String) -> String {
+        let relative = text.range(of: "\\b(?:now|today|tonight|tomorrow|yesterday|noon|midnight)\\b|[0-9] ?[ap]m\\b|[(,=] *[0-9]{1,2}:[0-9]{2}", options: [.regularExpression, .caseInsensitive])
+        return relative == nil ? text : text + " \(Int(Date().timeIntervalSince1970 / 60))"
+    }
+
     func answer(_ text: String) -> Astronomy {
+        let key = Self.key(text)
         lock.lock()
-        if let result = cache[text] { lock.unlock(); return result }
-        if pending.contains(text) { lock.unlock(); return waiting }
-        pending.insert(text); lock.unlock()
+        if let result = cache[key] { lock.unlock(); return result }
+        if pending.contains(key) { lock.unlock(); return waiting }
+        pending.insert(key); lock.unlock()
         if Self.synchronous {
             let result = queue.sync { compute(text) }
-            save(result, for: text); return result
+            save(result, for: key); return result
         }
         queue.async { [self] in
             let result = compute(text)
-            save(result, for: text)
+            save(result, for: key)
             DispatchQueue.main.async { NotificationCenter.default.post(name: Self.changed, object: text) }
         }
         return waiting

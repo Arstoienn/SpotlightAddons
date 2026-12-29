@@ -114,6 +114,10 @@ extension Solver {
             answer = Answer(sky.solution, details: { sky.details }, copy: { sky.copy }, values: { sky.value.map { [$0] } ?? [] })
         case .money(let money):
             answer = Answer(money.solution, details: { money.details }, copy: { money.copyText }, values: { money.value.isFinite ? [money.value] : [] })
+        case .uncertain(let u): answer = Answer(u.solution, details: { u.details }, copy: { u.copyText }, values: { [u.result.value] })
+        case .moment(let moment):
+            answer = Answer(moment.solution, details: { moment.details }, copy: { moment.copyText }, values: { moment.value.map { [$0] } ?? [] })
+        case .fit(let fit): answer = Answer(fit.solution, details: { fit.details }, copy: { fit.copyText }, values: { [] })
         case .digest(let hash): answer = Answer(hash.solution, details: { hash.details }, copy: { hash.written }, values: { [] })
         case .circuit(let circuit):
             answer = Answer(circuit.solution, details: { circuit.details }, copy: { circuit.copyText }, values: { [] })
@@ -131,7 +135,16 @@ extension Solver {
         case .severalAnswers(let count, let named):
             answer = Answer(Solution(exact: "ans has \(count) values", approx: "Write \(named)\(count > 4 ? ", …" : "")."), details: { nil }, copy: { nil }, values: { [] })
         case .matrix(let matrix):
-            answer = Answer(matrix.solution, details: { matrix.details }, copy: { matrix.copyText }, values: { matrix.values })
+            answer = Answer(matrix.solution, details: {
+                // linreg([…], […]) opens into the same working and graph as the points typed out.
+                if reading.input.hasPrefix("linreg"), let fit = Fit.parse(reading.input), fit.sxx > 0 {
+                    var d = fit.details
+                    d.equation = matrix.details.equation
+                    d.solutions[0] = t(matrix.solution.exact)
+                    return d
+                }
+                return matrix.details
+            }, copy: { matrix.copyText }, values: { matrix.values })
         case .differentialEquation(let equation):
             answer = Answer(equation.solution, details: { equation.details }, copy: { plain(equation.solution.exact) }, values: { [] })
         case .angleIdentity(let identity):

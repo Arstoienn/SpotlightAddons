@@ -54,6 +54,8 @@ final class SpotlightWatcher {
         pid = 0
         guard let spotlight = Self.host() else { return Log.note("Spotlight is not running") }
         inSiri = spotlight.bundleIdentifier == Self.siri
+        inset = nil
+        Chrome.pill = false
 
         let pid = spotlight.processIdentifier
         let app = AXUIElementCreateApplication(pid)
@@ -187,15 +189,27 @@ final class SpotlightWatcher {
 
     // The same in Siri, whose one window is the panel itself while it is still, but fills the screen,
     // the panel drawn somewhere within it, whenever the panel changes size, as it does at nearly every
-    // key. Then the panel is found from its field, which keeps its place in it; how far down the
-    // panel reaches is not known until the window is the panel again, so it is taken as the field's row.
+    // key. Then the panel is found from its field, which keeps its place in it. Where that is, and how
+    // wide the panel, is measured while it is still, as it is not the same in every look Siri has (a bar
+    // 640 points wide, or a narrower pill with the list apart from it); until it has been, there is no
+    // telling, and the card waits the half second. How far down the panel reaches is not known until
+    // the window is the panel again, so it is taken as the field's row.
+    private var inset: (left: CGFloat, top: CGFloat, width: CGFloat)?
+
     private func siriGeometry(_ field: CGRect) -> (window: CGRect, field: CGRect, placement: Placement)? {
         guard let window = Self.windows().filter({ $0.layer == Self.panelLayer }).max(by: { $0.alpha < $1.alpha }) else { return nil }
         let settled = !Self.fillsScreen(window.bounds)
         var rect = window.bounds
-        if !settled {
-            guard rect.contains(field) else { return nil }
-            rect = CGRect(x: field.minX.rounded() - 61, y: field.minY.rounded() - 11, width: field.width + 80, height: 57)
+        if settled {
+            // Not where the field has yet to follow the window, nor in a mode, which has a width of its own.
+            if rect.contains(field), !hasBackButton() {
+                inset = (field.minX - rect.minX, field.minY - rect.minY, rect.width)
+                // The pill comes to 86 points measured so, and the bar of the look before it to 80.
+                Chrome.pill = 2 * (field.minY - rect.minY) + field.height > 82
+            }
+        } else {
+            guard let inset, rect.contains(field) else { return nil }
+            rect = CGRect(x: (field.minX - inset.left).rounded(), y: (field.minY - inset.top).rounded(), width: inset.width, height: 2 * inset.top + field.height)
         }
         return (rect, field, Placement(window: window.id, width: rect.width, rect: rect, settled: settled))
     }

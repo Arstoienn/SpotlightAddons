@@ -1,6 +1,7 @@
 """Acceptance tests for every method Astronomy offers, reference values and input boundaries."""
 import importlib.util, json, math, os, sys, tempfile, unittest
 from pathlib import Path
+from zoneinfo import ZoneInfo
 import numpy as np
 import astropy.units as u
 from astropy.io import fits
@@ -32,6 +33,29 @@ class AstronomyEngineTests(unittest.TestCase):
         self.assertIsNone(e.iers.conf.auto_max_age)
         for at in ('1990-01-01T12:00:00','2027-10-01T12:00:00','2040-01-01T12:00:00'):
             with self.subTest(at=at): self.assertTrue(e.run('sky_map({longitude:121.56 deg,latitude:25.03 deg},"%s")'%at)['ok'])
+    def test_local_times(self):
+        taipei,new_york=e.place('taipei'),e.place('new york')
+        self.assertEqual(e.moment('2026-12-29 8pm',taipei)[0],'2026-12-29T12:00:00')
+        self.assertEqual(e.moment('2026-07-01 8:30pm',new_york)[0],'2026-07-02T00:30:00')   # summer time
+        self.assertEqual(e.moment('2026-12-29 midnight',taipei)[0],'2026-12-28T16:00:00')
+        for text in ('now','tonight','8pm','20:00','tomorrow 8:30pm','"yesterday noon"'): self.assertIsNotNone(e.local_time(text),text)
+        for text in ('2026-12-29T12:00:00','2026-12-29','8 pm2','J2000'): self.assertIsNone(e.local_time(text),text)
+        named=e.run('sky_map(taipei,2026-12-29 8pm)'); written=e.run('sky_map(taipei,"2026-12-29T12:00:00")')
+        self.assertEqual(named['diagram'],written['diagram']); self.assertEqual(named['result']['at_local'],'2026-12-29T20:00:00')
+        self.assertTrue(e.run('moon_phase(now)')['ok']); self.assertTrue(e.run('distance(earth,mars,at=tomorrow 8pm)')['ok'])
+        with self.assertRaises(ValueError): e.run('sky_map(taipei,25:00)')
+    def test_places(self):
+        for p in e.PLACES.values():
+            with self.subTest(place=p['id']):
+                for name in [p['id'],p['name'],*p['keys']]: self.assertIs(e.place(e.parse_value(name)),p)
+                at=e.observer_location(p['id'])
+                self.assertAlmostEqual(at.lat.deg,p['latitude'],places=6); self.assertAlmostEqual(at.lon.deg,p['longitude'],places=6)
+                ZoneInfo(p['zone'])
+        self.assertEqual(len(e.PLACE_NAMES),sum(1+len(p['keys']) for p in e.PLACES.values()))
+        named=e.run('sky_map(new york,"2026-11-11T21:00:00")'); written=e.run('sky_map({longitude:-74.01 deg,latitude:40.71 deg},"2026-11-11T21:00:00")')
+        self.assertEqual(named['diagram'],written['diagram'])
+        self.assertEqual(named['working']['inputs'][0]['value'],'New York, United States')
+        with self.assertRaisesRegex(ValueError,'No such place'): e.run('sky_map(atlantis,"2026-11-11")')
     def test_physical_invariants(self):
         self.assertAlmostEqual(self.value('escape_velocity(earth)')**2,2*e.G*e.M('earth')/e.R('earth'),places=6)
         p=self.value('kepler_third_law(1 AU,sun)'); self.assertAlmostEqual(p/86400,365.256898384,places=5)

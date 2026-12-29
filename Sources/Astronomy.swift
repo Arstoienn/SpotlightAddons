@@ -409,6 +409,14 @@ struct AstronomyCatalogue: Catalogue {
                                        insertion: bare ? word : "\"" + word + "\"", keys: [word.replacingOccurrences(of: "_", with: " ")])
             }
         }
+        // Where it is seen from: a city by name, those in this Mac's time zone first. Coordinates may be
+        // written instead, and are not offered: a number says nothing of where it is.
+        if parameter.kind == "observer" {
+            let zone = TimeZone.current.identifier
+            return AstronomyEngine.places.map {
+                Completion.Item(title: $0.name, detail: $0.detail, insertion: $0.id, keys: [$0.country] + $0.keys, near: $0.zone == zone)
+            }
+        }
         let units: [String: [String]] = [
             "speed": ["m/s", "km/s", "c"], "time": ["s", "day", "yr", "Myr", "Gyr"],
             "angle": ["deg", "rad", "arcsec", "mas"], "frequency": ["Hz", "kHz", "MHz", "GHz", "THz"],
@@ -421,6 +429,12 @@ struct AstronomyCatalogue: Catalogue {
             return choices.map { Completion.Item(title: n + " " + $0, detail: parameter.kind.replacingOccurrences(of: "_", with: " "), insertion: n + " " + $0, remembered: "unit " + $0) }
         }
         var snippets: [Completion.Item] = []
+        // The times most asked for, in the city's own time where there is one, and in this Mac's otherwise.
+        if parameter.kind == "datetime" {
+            snippets = [("now", "At this moment"), ("today 9pm", "Local time"), ("tomorrow 9pm", "Local time")].map {
+                Completion.Item(title: $0.0, detail: $0.1, insertion: $0.0, near: $0.0 == "now")
+            }
+        }
         for method in AstronomyEngine.methods {
             guard let index = method.parameters.firstIndex(where: { $0.name == parameter.name && $0.kind == parameter.kind }),
                   let open = method.example.firstIndex(of: "(") else { continue }

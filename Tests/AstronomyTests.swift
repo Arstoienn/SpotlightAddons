@@ -162,6 +162,13 @@ private func astronomyRegistryTests() {
     workingCheck(Solver.answer("@ redshift(500 nm,600 nm)")?.symbol == "moon.stars", "Astronomy sign missing")
     workingCheck(Completion.list("@ light_time(orbit(ear", in: catalogue) != nil || Completion.list("@ orbit(ear", in: catalogue)?.items.contains { $0.title == "earth" } == true, "Orbit completion missing")
     workingCheck(Completion.list("@ sky_map({longitude:121 deg,latitude:25 deg}, \"2026-11-11\"",in: catalogue) == nil,"Object commas confused completion")
+    let cities = Completion.list("@ sky_map(",in:catalogue)?.items ?? []
+    workingCheck(cities.count > 60 && !cities.contains { $0.insertion.contains("{") }, "sky_map did not offer the cities by name: \(cities.map(\.title))")
+    if let local = cities.firstIndex(where: { !$0.near }) { workingCheck(!cities[local...].contains { $0.near }, "the cities of this time zone did not come first") }
+    for (typed, id) in [("new y","new_york"),("台北","taipei"),("syd","sydney")] {
+        let edit = Completion.list("@ sky_map(" + typed,in:catalogue).flatMap { Completion.apply($0,in:catalogue) }
+        workingCheck(edit?.text.hasPrefix("@ sky_map(" + id) == true, typed + " did not find " + id + ": " + (edit?.text ?? "nil"))
+    }
     UserDefaults.standard.set(["@f:redshift_velocity":100],forKey:Completion.usesKey)
     workingCheck(Completion.list("@ redshift",in:catalogue)?.items.first?.function == "redshift","A legacy alias outranked the canonical spectral redshift")
     UserDefaults.standard.removeObject(forKey:Completion.usesKey)

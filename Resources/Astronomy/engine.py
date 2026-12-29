@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
 """Local, typed astronomy engine. JSON-lines protocol; no network or expression eval."""
+from datetime import datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
 import ast, inspect, json, math, os, re, sys, warnings
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -53,6 +55,78 @@ CHOICES={
  ('compare','property'):['mass','radius','diameter','volume','density','surface_gravity','escape_velocity','luminosity'],
 }
 COSMOLOGY_MODELS=['Planck18','Planck15','WMAP9']
+# Places an observer can be, by name: city, country, its Chinese names, latitude and longitude in
+# degrees (to about a kilometre), and time zone, by which completion offers the nearest first.
+PLACES={}
+for _line in '''Taipei|Taiwan|台北 臺北|25.03|121.56|Asia/Taipei
+Hong Kong|Hong Kong|香港|22.30|114.17|Asia/Hong_Kong
+Beijing|China|北京|39.90|116.41|Asia/Shanghai
+Shanghai|China|上海|31.23|121.47|Asia/Shanghai
+Tokyo|Japan|東京|35.68|139.69|Asia/Tokyo
+Osaka|Japan|大阪|34.69|135.50|Asia/Tokyo
+Sapporo|Japan|札幌|43.06|141.35|Asia/Tokyo
+Seoul|South Korea|首爾|37.57|126.98|Asia/Seoul
+Singapore|Singapore|新加坡|1.35|103.82|Asia/Singapore
+Kuala Lumpur|Malaysia|吉隆坡|3.14|101.69|Asia/Kuala_Lumpur
+Bangkok|Thailand|曼谷|13.76|100.50|Asia/Bangkok
+Hanoi|Vietnam|河內|21.03|105.85|Asia/Ho_Chi_Minh
+Manila|Philippines|馬尼拉|14.60|120.98|Asia/Manila
+Jakarta|Indonesia|雅加達|-6.21|106.85|Asia/Jakarta
+Delhi|India|德里|28.61|77.21|Asia/Kolkata
+Mumbai|India|孟買|19.08|72.88|Asia/Kolkata
+Dubai|United Arab Emirates|杜拜|25.20|55.27|Asia/Dubai
+Istanbul|Turkey|伊斯坦堡|41.01|28.98|Europe/Istanbul
+London|United Kingdom|倫敦|51.51|-0.13|Europe/London
+Edinburgh|United Kingdom|愛丁堡|55.95|-3.19|Europe/London
+Dublin|Ireland|都柏林|53.35|-6.26|Europe/Dublin
+Paris|France|巴黎|48.86|2.35|Europe/Paris
+Amsterdam|Netherlands|阿姆斯特丹|52.37|4.90|Europe/Amsterdam
+Berlin|Germany|柏林|52.52|13.41|Europe/Berlin
+Munich|Germany|慕尼黑|48.14|11.58|Europe/Berlin
+Zurich|Switzerland|蘇黎世|47.38|8.54|Europe/Zurich
+Geneva|Switzerland|日內瓦|46.20|6.14|Europe/Zurich
+Vienna|Austria|維也納|48.21|16.37|Europe/Vienna
+Rome|Italy|羅馬|41.90|12.50|Europe/Rome
+Madrid|Spain|馬德里|40.42|-3.70|Europe/Madrid
+Lisbon|Portugal|里斯本|38.72|-9.14|Europe/Lisbon
+Athens|Greece|雅典|37.98|23.73|Europe/Athens
+Stockholm|Sweden|斯德哥爾摩|59.33|18.07|Europe/Stockholm
+Oslo|Norway|奧斯陸|59.91|10.75|Europe/Oslo
+Helsinki|Finland|赫爾辛基|60.17|24.94|Europe/Helsinki
+Tromso|Norway|特羅姆瑟|69.65|18.96|Europe/Oslo
+Reykjavik|Iceland|雷克雅維克|64.15|-21.94|Atlantic/Reykjavik
+Moscow|Russia|莫斯科|55.76|37.62|Europe/Moscow
+Cairo|Egypt|開羅|30.04|31.24|Africa/Cairo
+Nairobi|Kenya|奈洛比|-1.29|36.82|Africa/Nairobi
+Lagos|Nigeria|拉哥斯|6.52|3.38|Africa/Lagos
+Cape Town|South Africa|開普敦|-33.92|18.42|Africa/Johannesburg
+Johannesburg|South Africa|約翰尼斯堡|-26.20|28.05|Africa/Johannesburg
+New York|United States|紐約|40.71|-74.01|America/New_York
+Boston|United States|波士頓|42.36|-71.06|America/New_York
+Chicago|United States|芝加哥|41.88|-87.63|America/Chicago
+Denver|United States|丹佛|39.74|-104.99|America/Denver
+Los Angeles|United States|洛杉磯|34.05|-118.24|America/Los_Angeles
+San Francisco|United States|舊金山|37.77|-122.42|America/Los_Angeles
+Seattle|United States|西雅圖|47.61|-122.33|America/Los_Angeles
+Honolulu|United States|檀香山|21.31|-157.86|Pacific/Honolulu
+Toronto|Canada|多倫多|43.65|-79.38|America/Toronto
+Vancouver|Canada|溫哥華|49.28|-123.12|America/Vancouver
+Mexico City|Mexico|墨西哥城|19.43|-99.13|America/Mexico_City
+Bogota|Colombia|波哥大|4.71|-74.07|America/Bogota
+Lima|Peru|利馬|-12.05|-77.04|America/Lima
+Santiago|Chile|聖地牙哥|-33.45|-70.67|America/Santiago
+Buenos Aires|Argentina|布宜諾斯艾利斯|-34.60|-58.38|America/Argentina/Buenos_Aires
+Sao Paulo|Brazil|聖保羅|-23.55|-46.63|America/Sao_Paulo
+Sydney|Australia|雪梨|-33.87|151.21|Australia/Sydney
+Melbourne|Australia|墨爾本|-37.81|144.96|Australia/Melbourne
+Perth|Australia|伯斯|-31.95|115.86|Australia/Perth
+Auckland|New Zealand|奧克蘭|-36.85|174.76|Pacific/Auckland'''.splitlines():
+    _name,_country,_keys,_lat,_lon,_zone=_line.split('|')
+    PLACES[_name.lower().replace(' ','_')]={'id':_name.lower().replace(' ','_'),'name':_name,'country':_country,'keys':_keys.split(),
+        'latitude':float(_lat),'longitude':float(_lon),'zone':_zone}
+PLACE_NAMES={key:p for p in PLACES.values() for key in [p['id'],*p['keys']]}
+def place(x): return PLACE_NAMES.get(re.sub(r'[\s_-]+','_',x.strip().lower())) if isinstance(x,str) else None
+def degrees_of(p): return f"{abs(p['latitude']):.2f}° {'N' if p['latitude']>=0 else 'S'}, {abs(p['longitude']):.2f}° {'E' if p['longitude']>=0 else 'W'}"
 
 def method(cat, formula, example, *, model='', visual='panel', aliases=(), kinds=None):
     def register(fn):
@@ -82,6 +156,7 @@ def method(cat, formula, example, *, model='', visual='panel', aliases=(), kinds
             if p.default is not inspect.Parameter.empty: item['default']=str(p.default)
             choices=CHOICES.get((fn.__name__,n)) or (COSMOLOGY_MODELS if kind=='cosmology_model' else None)
             if choices: item['choices']=list(choices)
+            if kind=='observer': item['places']=list(PLACES.values())
             params.append(item)
         REGISTRY[fn.__name__]={'name':fn.__name__,'category':CATEGORIES[cat], 'description':(fn.__doc__ or formula).strip(),
             'parameters':params,'returns':'typed quantity or structured data','visualization':visual,
@@ -152,6 +227,34 @@ def beta(x):
     if abs(b)>=1: raise ValueError('Speed must be less than c')
     return b
 
+# A time as people say it: now, tonight, 8pm, 20:00, tomorrow 8:30pm, 2026-12-30 8pm. It is the time in
+# the observer's city, or on this Mac where there is none. A date written in full, 2026-12-30T12:00:00,
+# is UTC, as astronomers write it.
+CLOCK=r'(?:noon|midnight|\d{1,2}(?::\d\d)?\s*[ap]m|\d{1,2}:\d\d)'
+LOCAL_TIME=re.compile(r'(?:now|tonight|(?:(?P<day>today|tomorrow|yesterday)\s+(?:at\s+)?)?(?P<clock>'+CLOCK+r')|(?P<date>\d{4}-\d\d-\d\d)\s+(?P<spoken>noon|midnight|\d{1,2}(?::\d\d)?\s*[ap]m))',re.I)
+class LocalTime(str): pass
+def local_time(text): 
+    text=text.strip().strip('"\'').strip()
+    return LocalTime(text.lower()) if LOCAL_TIME.fullmatch(text) else None
+def moment(text,where=None):
+    now=datetime.now(timezone.utc)
+    here=now.astimezone(ZoneInfo(where['zone'])) if where else now.astimezone()
+    if text=='now': local=here.replace(microsecond=0)
+    else:
+        m=LOCAL_TIME.fullmatch(text); day=here.date(); clock=m['clock'] or m['spoken'] or '9pm'
+        if m['date']: day=datetime.strptime(m['date'],'%Y-%m-%d').date()
+        elif m['day']: day+=timedelta(days={'today':0,'tomorrow':1,'yesterday':-1}[m['day']])
+        if clock in ('noon','midnight'): hour,minute=(12 if clock=='noon' else 0),0
+        else:
+            c=re.fullmatch(r'(\d{1,2})(?::(\d\d))?\s*([ap]m)?',clock); hour,minute=int(c[1]),int(c[2] or 0)
+            if minute>59 or (hour>23 if not c[3] else not 1<=hour<=12): raise ValueError('No such time: '+clock)
+            if c[3]: hour=hour%12+(12 if c[3]=='pm' else 0)
+        local=datetime(day.year,day.month,day.day,hour,minute)
+        local=local.replace(tzinfo=ZoneInfo(where['zone'])) if where else local.astimezone()
+    offset=local.utcoffset().total_seconds()/3600
+    said=f"{local:%H:%M}, {local.day} {local:%B %Y} {'in '+where['name'] if where else 'on this Mac'} (UTC{offset:+g})"
+    return local.astimezone(timezone.utc).strftime('%Y-%m-%dT%H:%M:%S'),said
+
 def date(x='J2000',scale='utc'):
     if isinstance(x,Time): return x
     if isinstance(x,dict): return Time(x['value'],scale=x.get('scale',scale),format=x.get('format'))
@@ -161,7 +264,9 @@ def date(x='J2000',scale='utc'):
 def observer_location(x):
     if isinstance(x,EarthLocation): return x
     if isinstance(x,(list,tuple)): x=dict(zip(['longitude','latitude','height'],x))
-    if not isinstance(x,dict): raise ValueError('observer requires {longitude: 121.56 deg, latitude: 25.03 deg, height: 10 m}')
+    named=place(x)
+    if named: x={'longitude':named['longitude']*u.deg,'latitude':named['latitude']*u.deg}
+    if not isinstance(x,dict): raise ValueError(f'No such place: {x}. Give a city, as london, or {{longitude: -0.13 deg, latitude: 51.51 deg, height: 10 m}}')
     return EarthLocation.from_geodetic(angle(x.get('longitude',x.get('lon',0)))*u.rad,
         angle(x.get('latitude',x.get('lat',0)))*u.rad,Q(x.get('height',0),'m')*u.m)
 
@@ -366,12 +471,14 @@ def events_alt(body,day,observer):
         if f*g<0: (rise if g>f else setting).append(date(brentq(alt,a,b,xtol=1e-9)).isot)
     i=int(np.argmax(ys)); left=grid[max(0,i-1)]; right=grid[min(len(grid)-1,i+1)]; tr=minimize_scalar(lambda j:-alt(j),bounds=(left,right),method='bounded',options={'xatol':1e-9})
     return {'rise_UTC':rise,'set_UTC':setting,'upper_transit_UTC':date(tr.x).isot,'status':'circumpolar above horizon' if np.all(ys>0) else 'always below horizon' if np.all(ys<0) else 'horizon crossings','peak_altitude':(-tr.fun)*u.deg}
-@method(3,'Project topocentric AltAz positions onto the horizon dome','sky_map({longitude:121.56 deg,latitude:25.03 deg},"2026-11-11T12:00:00")',visual='sky',model='Builtin solar-system ephemeris and five fixed ICRS reference stars; no comprehensive star catalogue')
+@method(3,'Project topocentric AltAz positions onto the horizon dome','sky_map(london,"2026-11-11T21:00:00")',visual='sky',model='Builtin solar-system ephemeris and five fixed ICRS reference stars; no comprehensive star catalogue')
 def sky_map(observer,at):
     points=[]
     for b in ['sun','moon','mercury','venus','mars','jupiter','saturn','uranus','neptune']+list(STAR_COORDS):
         p=position(b,at,observer); points.append({'label':b,'az':p['azimuth'].rad,'alt':p['altitude'].rad})
-    return Output({'at_UTC':date(at).isot,'frame':'Topocentric vacuum AltAz','objects':points},diagram={'kind':'sky','points':points})
+    where=place(observer); seen={'at_UTC':date(at).isot}
+    if where: seen['at_local']=date(at).utc.to_datetime(timezone.utc).astimezone(ZoneInfo(where['zone'])).strftime('%Y-%m-%dT%H:%M:%S')
+    return Output({**seen,'frame':'Topocentric vacuum AltAz','objects':points},diagram={'kind':'sky','points':points})
 
 def separation_events(b1,b2,span,opposite=False):
     start,end=datespan(span); grid=np.linspace(start.jd,end.jd,min(1200,max(40,int((end-start).jd*4))))
@@ -595,6 +702,7 @@ def parse_value(s,depth=0):
     if s in ('true','false'): return s=='true'
     if s in ('null','None'): return None
     if s=='pi': return np.pi
+    if place(s): return s
     if s.endswith('_orbit') and s[:-6] in BODY_DATA: return O(s[:-6])
     q=unit_quantity(s)
     if q is not None: return q
@@ -607,20 +715,27 @@ def evaluate_call(name,inside,depth=0):
     name=name.lower().replace(' ','_'); key=name if name in REGISTRY else next((k for k,v in REGISTRY.items() if name in v['aliases']),None)
     if key is None: raise ValueError('Unknown astronomy method: '+name)
     meta=REGISTRY[key]; args=[]; kwargs={}
+    kinds={p['name']:p['kind'] for p in meta['parameters']}; order=list(kinds)
     for token in ([] if not inside.strip() else split_top(inside)):
         pair=split_top(token,'=')
         if len(pair)==2:
             k=pair[0]
             if k in kwargs: raise ValueError('Duplicate argument: '+k)
-            kwargs[k]=parse_value(pair[1],depth+1)
+            kwargs[k]=(local_time(pair[1]) if kinds.get(k)=='datetime' else None) or parse_value(pair[1],depth+1)
         elif len(pair)==1:
             if kwargs: raise ValueError('Positional arguments must precede named arguments')
-            args.append(parse_value(token,depth+1))
+            timed=len(args)<len(order) and kinds[order[len(args)]]=='datetime'
+            args.append((local_time(token) if timed else None) or parse_value(token,depth+1))
         else: raise ValueError('Invalid named argument')
     bound=inspect.signature(meta['fn']).bind(*args,**kwargs); bound.apply_defaults()
+    said=[]
+    for k,value in bound.arguments.items():
+        if isinstance(value,LocalTime):
+            bound.arguments[k],spoken=moment(value,place(bound.arguments.get('observer'))); said.append(spoken+' is '+bound.arguments[k].replace('T',' ')+' UTC.')
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter('always'); result=meta['fn'](*bound.args,**bound.kwargs)
     if not isinstance(result,Output): result=Output(result)
+    result.notes += said
     result.notes += list(dict.fromkeys(str(w.message)[:500] for w in caught))
     if key in ('photon_sphere_radius','isco_radius'):
         mass_arg=bound.arguments['mass']; spin=bound.arguments.get('spin',0); rplus=G*M(mass_arg)/C**2*(1+np.sqrt(1-spin*spin))
@@ -708,6 +823,8 @@ def worked_inputs(bound):
             shown='\n'.join(f'{name} = {working_value(item)}' for name,item in list(value.items())[:6])
             if len(value)>6:
                 detail=f'{len(value)-6} more fields in the query'
+        elif key=='observer' and place(value):
+            at=place(value); shown=at['name']+('' if at['name']==at['country'] else ', '+at['country']); detail=degrees_of(at)
         else:
             shown=working_value(value)
         rows.append({'name':key,'value':shown,'detail':detail})

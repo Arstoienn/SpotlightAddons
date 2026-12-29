@@ -9,6 +9,9 @@ enum MathIntent {
     case place(Location)
     case money(Conversion)
     case digest(Hash)
+    case uncertain(Uncertain)                        // (5.0 ± 0.1) × (2.0 ± 0.05)
+    case moment(Moment)                              // days until 1 May, 3pm London in Taipei
+    case fit(Fit)                                    // the line of best fit through points
     case colour(Colour)
     case circuit(Circuit)
     case sequence(Sequence)
@@ -54,6 +57,9 @@ enum MathIntent {
         case .place(let place): return place.isFolder ? "folder" : "doc"
         case .money: return "banknote"
         case .digest: return "lock"
+        case .uncertain: return "plusminus"
+        case .moment: return "calendar"
+        case .fit: return "chart.dots.scatter"
         case .colour: return "paintpalette"
         case .circuit: return "cpu"
         case .relation: return "chart.xyaxis.line"
@@ -86,6 +92,9 @@ enum MathIntent {
         case .place: return "Naming a place"
         case .money: return "Converting money"
         case .digest: return "Taking a digest"
+        case .uncertain: return "Combining uncertainties"
+        case .moment: return "Working with dates and times"
+        case .fit: return "Finding a line of best fit"
         case .colour: return "Working with a colour"
         case .circuit: return "Working through a logic circuit"
         case .relation: return "Drawing a graph"
@@ -163,6 +172,10 @@ enum Analyzer {
         if let circuit = Circuit.parse(typed) { return Reading(intent: .circuit(circuit), input: typed) }
         // A statement about whole numbers to prove, in words: read before the words turn it away as prose.
         if let proof = Proof.parse(typed) { return Reading(intent: .proof(proof), input: typed) }
+        // Measurements, dates and points, each read before its words or commas turn it away.
+        if let uncertain = Uncertain.parse(typed) { return Reading(intent: .uncertain(uncertain), input: typed) }
+        if let moment = Moment.parse(typed) { return Reading(intent: .moment(moment), input: typed) }
+        if typed.range(of: "linreg", options: .caseInsensitive) == nil, let fit = Fit.parse(typed) { return Reading(intent: .fit(fit), input: typed) }
         let asTyped = typed   // before it is tidied: lcm(4,6) is not bracketed as it was written
         guard let tidied = Hash.numbers(in: typed).map(Prose.tidy), !Prose.reads(tidied) else { return nil }
         // (0 = 0) = 0: a statement in brackets used as a number is 1 or 0, and the card says which.

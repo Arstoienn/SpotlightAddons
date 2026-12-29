@@ -10,7 +10,7 @@ The app bundles [JPL DE440s](https://ssd.jpl.nasa.gov/doc/Park.2021.AJ.DE440.pdf
 
 Nested calls retain typed objects: `eccentricity(orbit(earth,sun))`. `earth_orbit` is shorthand for the J2000 Earth osculating orbit. Ideal circular transfers require explicit circular, coplanar orbits, e.g. `{a:1 AU,central_mass:sun}`; their assumptions are checked.
 
-Object fields use `key:value`; named function arguments use `key=value`. Quote ISO dates, file paths and model names. Observers use `{longitude:121.56 deg,latitude:25.03 deg,height:10 m}`. Numeric data accept arrays, or `{start:0 day,stop:10 day,count:500}` for a sampled model interval.
+Object fields use `key:value`; named function arguments use `key=value`. Quote ISO dates, file paths and model names. An observer is a city by name, as `london`, or `{longitude:-0.13 deg,latitude:51.51 deg,height:10 m}`, west and south being negative. Numeric data accept arrays, or `{start:0 day,stop:10 day,count:500}` for a sampled model interval.
 
 Images accept nested arrays or quoted FITS/CSV paths. Time/flux data accept arrays or quoted CSV column paths (`"/path/curve.csv#time"`, `"/path/curve.csv#flux"`); numeric CSV times are seconds. A data object `{file:"/path/curve.csv",column:"time",unit:"day"}` preserves explicit units. WCS methods also accept a FITS path. Files are read only.
 
@@ -244,7 +244,7 @@ Every result includes working, formula, numerical inputs and conversions, model,
 
 ### `sky_map(observer, at)`
 
-`@ sky_map({longitude:121.56 deg,latitude:25.03 deg},"2026-11-11T12:00:00")`
+`@ sky_map(london,"2026-11-11T21:00:00")`
 
 **Formula:** Project topocentric AltAz positions onto the horizon dome
 

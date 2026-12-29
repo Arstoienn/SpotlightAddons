@@ -23,6 +23,8 @@ Opening Spotlight Add-ons itself, from Spotlight or Finder, opens the preference
 - **Inequalities** in one letter, alone or together: `x^2>4`, `1<x<5`, `x>1 && x<5`.
 - **Arithmetic**, with the functions of a calculator, percentages, whole numbers written out in full,
   complex numbers, statistics and distributions, matrices and vectors, and sequences.
+- **Uncertainties**, `(5.0±0.1)*(2.0±0.05)`, **dates and times**, `days until 1 May`, `3pm London in Taipei`, and a
+  **line of best fit**, `fit (1,2),(2,4.1),(3,6.2)`, drawn through its points.
 - **Units, bases and money**: `5 km to miles`, `255 in hex`, `0.75 to fraction`, `2024 to roman`, `750 USD to NTD`.
 - **Algebra by name**: `expand`, `factor`, `derivative`, `integrate`, `limit`; and trigonometric
   identities, `sin(x)^2+cos(x)^2` as 1. A sum to a power is multiplied out as it is typed: `(a+b)^2`.
@@ -94,11 +96,40 @@ Everything is typed into Spotlight's search field. Each row gives what is typed,
 
 `mean`, `median`, `mode`, `stdev` (sample), `stdevp`, `var`, `varp`, `geomean`, `rms`, `range`, `total`,
 each of a list: `mean(1,2,3,4)` or `mean([1,2,3,4])`; `quartile([…],1)`, `percentile([…],90)`, `iqr([…])`,
-`corr([…],[…])`, `cov([…],[…])`, `linreg([…],[…])` (the line, y = 2x + 1), `zscore(x,mu,sigma)`. Distributions: `binompdf(n,p,k)`, `binomcdf(n,p,k)`,
+`corr([…],[…])`, `cov([…],[…])`, `linreg([…],[…])` (the line, y = 2x + 1; see below), `zscore(x,mu,sigma)`. Distributions: `binompdf(n,p,k)`, `binomcdf(n,p,k)`,
 `normpdf(x[,mu,sigma])`, `normcdf(x[,mu,sigma])`, `normalcdf(lo,hi[,mu,sigma])`, `invnorm(p[,mu,sigma])`,
 `poissonpdf(λ,k)`, `poissoncdf(λ,k)`. In LaTeX, `\operatorname{mean}(1,2,3,4)`.
 A frequency table is two lists, the values and how often each comes: `mean([1,2,3],[2,1,1])`, and so
 `median`, `var`, `varp`, `stdev`, `stdevp` and `total`, each worked through from Σfx and n.
+
+### Lines of best fit
+
+`fit (1,2.1),(2,3.9),(3,6.2)`, three points or more by themselves, `fit [1,2,3],[2.1,3.9,6.2]`, or two columns pasted
+from a spreadsheet, `fit 1 2.1 2 3.9 3 6.2`, read in pairs. By least squares: the line, R² and r, the gradient and the
+intercept with their standard errors, and the points drawn with the line through them.
+
+### Uncertainties
+
+| Asked | Typed | LaTeX |
+| --- | --- | --- |
+| A measurement | `5.0±0.1`, `5.0+/-0.1`, `50±2%`, `30±1°` | `5.0\pm 0.1` |
+| Worked with | `(5.0±0.1)*(2.0±0.05)` is 10.0 ± 0.5, `(3.0±0.1)^2` is 9.0 ± 0.6, `sqrt(16±0.8)`, `sin(30±1°)` | `(5.0\pm 0.1)\times(2.0\pm 0.05)` |
+
+As in IB Physics: absolute uncertainties add in a sum or a difference, percentage ones in a product or a quotient, a power
+multiplies the percentage, and any other function takes half its range. The uncertainty is given to one significant figure,
+and what combining in quadrature would give is noted beneath. `±` holds more tightly than any operation; `5+-3` is still 2.
+
+### Dates and times
+
+| Asked | Typed |
+| --- | --- |
+| Days between | `days until 2027-05-01`, `days until christmas`, `days since 1 Dec`, `weeks until 1 May`, `days between 2024-02-01 and 2024-03-01`, `2027-05-01 - 2026-12-29` |
+| A date from another | `today + 90 days`, `3 weeks after 1 March 2027`, `2 weeks ago` |
+| The day of the week | `what day is 2027-05-01` |
+| The time elsewhere | `3pm London in Taipei`, `3pm in Tokyo` (what that is here), `time in London`, `9am new york to london on 2027-07-01` |
+
+A place is any of the cities astronomy knows, in English or Chinese, a country with one time, or `UTC`, `EST`, `JST` and
+the like. A date by itself is still left alone, and one such as 5/1/2027 is not read, being two dates.
 
 ### Complex numbers
 
@@ -223,7 +254,7 @@ ticker, and metals from gold-api.com. Nothing is sent to them but the request: n
   the ordinary ones.
 - A name given a value, `cost = 12*3+4`, is worked out and not solved. A number by itself is given as its primes,
   or as a fraction if it has a decimal point.
-- Words, prices and dates are left alone.
+- Words, prices and dates by themselves are left alone.
 
 ### Notations of its own
 
@@ -353,7 +384,8 @@ Type `@` to choose among **31 everyday astronomy methods**: bodies (mass, radius
 @ redshift(500 nm,600 nm)                       # dimensionless z = 0.2
 @ blackbody_spectrum(5772 K)
 @ hr_position(sun)
-@ sky_map({longitude:121.56 deg,latitude:25.03 deg},"2026-11-11T12:00:00")
+@ sky_map(london,"2026-11-11T21:00:00")          # a city, or {longitude:-0.13 deg,latitude:51.51 deg}; UTC
+@ sky_map(taipei, 8pm)                         # now, tonight, 20:00, tomorrow 9pm: the city's own time
 @ cosmic_age(3,model="Planck18")
 @ transit_light_curve(jupiter,sun,{a:0.05 AU,central_mass:sun},{start:-0.2 day,stop:0.2 day,count:300})
 ```
@@ -390,6 +422,10 @@ The top of the panel is the card itself, so opening it moves nothing. Below it:
 - **Solutions**: exact and decimal, each copied by a click, as the working is.
 - **Graph**: each side of an equation, or each equation of a system, as its own line, crossing at
   the solutions; a curve with its intercepts, turning points and centre marked. Lines too close together to be told apart fade into the region they cover. Drag to move, pinch or use + and − to zoom, double-click to reset; scrolling scrolls the panel.
+
+The card takes the look of the Spotlight it is over. Over the usual one it is the same frosted glass, light or dark with
+the Mac; over the pill macOS 27 has with the new Siri on, it is obsidian as that is, black at the top, clearing downwards
+and lit along its bottom edge, on a light Mac too.
 
 ### Design rules
 

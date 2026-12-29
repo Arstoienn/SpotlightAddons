@@ -48,11 +48,13 @@ final class ResultPanel {
         face.rootView = CardView(answer: card)
         height = card.height
         if isVisible {
+            panel.appearance = Chrome.appearance
             place(window)
             panel.alphaValue = 1   // in case it was concealed under the detail panel
         } else {
             panel.orderOut(nil)    // the last window, perhaps still fading out
             panel = makePanel()
+            panel.appearance = Chrome.appearance
             place(window)
             isVisible = true
             panel.alphaValue = 0
@@ -148,7 +150,7 @@ struct CardView: View {
     var body: some View {
         CardFace(answer: answer)
             .frame(maxWidth: .infinity)
-            .spotlightGlass()
+            .spotlightGlass(height: answer.height)
     }
 }
 

@@ -52,6 +52,7 @@ final class DetailPanel {
                             styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         panel.level = level
         panel.backgroundColor = .clear
+        panel.appearance = Chrome.appearance
         panel.isOpaque = false
         // The system's shadow, with the same fine dark edge as the card's; it is worked out from
         // what the window shows, so it is worked out again every frame while the glass moves.
@@ -116,13 +117,22 @@ final class DetailPanel {
         let done = onCollapsed
         let timer = Timer(timeInterval: 1.0 / 120, repeats: true) { _ in panel.invalidateShadow() }
         RunLoop.main.add(timer, forMode: .common)
-        withAnimation(.spring(duration: 0.3, bounce: 0)) {
-            model.expanded = false
-        } completion: {
-            timer.invalidate()
-            // The card first, then the panel off the top of it a moment later: never neither.
-            done()
-            DispatchQueue.main.async { panel.orderOut(nil) }
+        let close = {
+            withAnimation(.spring(duration: 0.3, bounce: 0)) {
+                model.expanded = false
+            } completion: {
+                timer.invalidate()
+                // The card first, then the panel off the top of it a moment later: never neither.
+                done()
+                DispatchQueue.main.async { panel.orderOut(nil) }
+            }
+        }
+        // The card has to be there, unseen, before it can fade in.
+        if model.scrolled {
+            model.handsOver = true
+            DispatchQueue.main.async(execute: close)
+        } else {
+            close()
         }
     }
 
@@ -145,18 +155,29 @@ final class DetailPanel {
 // shadow round it.
 enum Chrome {
     static let margin: CGFloat = 0
-    static let radius: CGFloat = 26
+    // Whether Spotlight is in the look the new Siri gives it, a dark clear pill with its list apart from
+    // it; the card and the panel are then of the same glass.
+    static var pill = false
+    static var radius: CGFloat { pill ? 33 : 26 }
+    // The glass: in the pill's look the card is round right round its ends, as Siri's field is, up to that
+    // field's own 43 points.
+    static func corner(_ height: CGFloat) -> CGFloat { pill ? min(43, height / 2) : radius }
+    // Siri's look is dark on a light Mac as well, and so are the card and the panel in it.
+    static var appearance: NSAppearance? { pill ? NSAppearance(named: .darkAqua) : nil }
+    static func shape(open: Bool, height: CGFloat) -> RoundedRectangle {
+        RoundedRectangle(cornerRadius: open ? radius : corner(height), style: pill ? .circular : .continuous)
+    }
     // Glass 64 points high or less is taken for a small control and turns dark over a dark page
     // behind it, light mode or not, where Spotlight's own glass keeps to the system's appearance.
     // A point or two more and the card keeps to it too.
     static let cardHeight: CGFloat = 66
     // Room round the glass for a shadow drawn by hand.
-    static let shadowRoom: CGFloat = 40
+    static let shadowRoom: CGFloat = 56
 }
 
 // The shadow of the part of the panel above Spotlight, where the panel lies on Spotlight and the
 // system's shadow is off so as not to fall on Spotlight's: drawn round the glass of that part only,
-// none of it inside the glass, and fading out at Spotlight's top edge, where Spotlight's own shadow
+// none of it inside the glass, and fading out past Spotlight's top corners, where Spotlight's own shadow
 // carries on. Closed, the glass is the card's, and its shadow goes all round it.
 struct TopShadow: View {
     let above: CGFloat       // from the top of the glass to Spotlight's top edge
@@ -166,25 +187,28 @@ struct TopShadow: View {
     var body: some View {
         Canvas { context, size in
             let width = size.width - 2 * margin
-            let glass = model.expanded ? above + 2 * Chrome.radius : model.cardHeight
+            let glass = model.expanded ? above + 4 * Chrome.radius : model.cardHeight
             let shape = Path(roundedRect: CGRect(x: margin, y: margin, width: width, height: glass),
-                             cornerRadius: Chrome.radius, style: .continuous)
-            var shadow = context
-            // As the system draws a window's: a fine dark edge, and a soft fall below and round it.
-            shadow.addFilter(.shadow(color: .black.opacity(0.18), radius: 0.8))
-            shadow.addFilter(.shadow(color: .black.opacity(0.22), radius: 18, x: 0, y: 8))
-            shadow.fill(shape, with: .color(.black))
+                             cornerRadius: model.expanded ? Chrome.radius : Chrome.corner(model.cardHeight), style: Chrome.pill ? .circular : .continuous)
+            // As the system draws a window's: a fine dark edge, and a soft fall below and round it, dark
+            // enough to be seen over a dark page. A shadow is gone at about its radius from the glass.
+            for (opacity, radius, down) in [(0.35, 1.0, 0.0), (0.2, 16.0, 4.0), (0.5, 44.0, 10.0)] {
+                var shadow = context
+                shadow.addFilter(.shadow(color: .black.opacity(opacity), radius: radius, x: 0, y: down))
+                shadow.fill(shape, with: .color(.black))
+            }
             context.blendMode = .destinationOut
             context.fill(shape, with: .color(.black))
         }
-        // Open, it ends at Spotlight's top edge, fading over a few points rather than stopping short.
+        // Open, it fades out down the round of Spotlight's corner, where Spotlight's own shadow comes in:
+        // stopped at its top edge, it would leave a pale notch between the two.
         .mask {
             GeometryReader { geometry in
                 let h = max(geometry.size.height, 1), edge = margin + above
                 if model.expanded {
                     LinearGradient(stops: [.init(color: .black, location: 0),
-                                           .init(color: .black, location: max(0, (edge - 10) / h)),
-                                           .init(color: .clear, location: min(1, (edge + 14) / h))],
+                                           .init(color: .black, location: min(1, edge / h)),
+                                           .init(color: .clear, location: min(1, (edge + 1.5 * Chrome.radius) / h))],
                                    startPoint: .top, endPoint: .bottom)
                 } else {
                     Color.black
@@ -196,8 +220,75 @@ struct TopShadow: View {
 }
 
 extension View {
-    func spotlightGlass() -> some View {
-        glassEffect(.regular, in: RoundedRectangle(cornerRadius: Chrome.radius, style: .continuous))
+    // open: the panel, whose glass is thick enough to read the working through; the card's own is clear.
+    // height: the card's, for its ends are round all the way.
+    func spotlightGlass(open: Bool = false, height: CGFloat = Chrome.cardHeight) -> some View {
+        modifier(SpotlightGlass(open: open, height: height, pill: Chrome.pill))
+    }
+}
+
+// Spotlight's own glass: frosted, or, in the look of the new Siri, obsidian.
+private struct SpotlightGlass: ViewModifier {
+    let open: Bool
+    let height: CGFloat
+    let pill: Bool
+
+    func body(content: Content) -> some View {
+        let shape = Chrome.shape(open: open, height: height)
+        if pill {
+            content
+                .background(ObsidianShade(open: open).clipShape(shape))
+                .glassEffect(open ? .regular : .clear, in: shape)
+                .overlay(ObsidianEdge(open: open, shape: shape))
+        } else {
+            content.glassEffect(.regular, in: shape)
+        }
+    }
+}
+
+// The dark within the glass, as measured from Siri's own search field over a dark page and a white one:
+// black at the top, letting through steadily more of the page below, to half of it at the bottom. Open,
+// it is even, as Siri's list is.
+struct ObsidianShade: View {
+    let open: Bool
+
+    var body: some View {
+        ZStack {
+            LinearGradient(stops: [(0, 1), (0.25, 0.86), (0.5, 0.72), (0.75, 0.58), (1, 0.47)].map { .init(color: .black.opacity($0.1), location: $0.0) },
+                           startPoint: .top, endPoint: .bottom)
+                .opacity(open ? 0 : 1)
+            Color.black.opacity(open ? 0.45 : 0)
+        }
+    }
+}
+
+// The light on its edge. The card is lit from below: a bright line along the bottom, gone by the time
+// the edge has turned upwards, with a glow just inside it, and at the top no line at all, the glass's
+// own being covered. The open panel is lit along its top, as Siri's list is.
+struct ObsidianEdge: View {
+    let open: Bool
+    let shape: RoundedRectangle
+
+    // Light from the lit edge inwards, as far as each point, in points.
+    private func fading(_ stops: [(CGFloat, Double)], _ height: CGFloat) -> LinearGradient {
+        LinearGradient(stops: stops.map { .init(color: .white.opacity($0.1), location: min(1, $0.0 / height)) },
+                       startPoint: open ? .top : .bottom, endPoint: open ? .bottom : .top)
+    }
+
+    var body: some View {
+        GeometryReader { geometry in
+            let height = max(geometry.size.height, 1)
+            ZStack {
+                shape.strokeBorder(Color.black, lineWidth: 1.5)
+                    .mask(LinearGradient(stops: [.init(color: .black, location: 0), .init(color: .black, location: 0.45), .init(color: .clear, location: 0.75)],
+                                         startPoint: .top, endPoint: .bottom))
+                    .opacity(open ? 0 : 1)
+                // The glow: lines laid over one another, each a point further in.
+                ForEach(1..<6) { shape.strokeBorder(fading([(0, 0.035), (6, 0.03), (16, 0)], height), lineWidth: CGFloat($0)) }
+                shape.strokeBorder(fading([(0, 0.46), (3, 0.36), (10, 0.12), (22, 0.02), (34, open ? 0.06 : 0)], height), lineWidth: 1)
+            }
+        }
+        .allowsHitTesting(false)
     }
 }
 
@@ -206,6 +297,10 @@ extension View {
     let cardHeight: CGFloat
     var expanded = false
     var settled = false
+    // Whether the working is scrolled away from its top, where the card is; and, as the panel closes from
+    // there, that the card is to come in over it.
+    @ObservationIgnored var scrolled = false
+    var handsOver = false
     init(cardHeight: CGFloat) { self.cardHeight = cardHeight }
 }
 
@@ -224,8 +319,8 @@ struct ExpandingDetail: View {
                 // (glass on glass); closed, it is the card's own.
                 .background(.background.opacity(model.expanded ? 0.55 : 0))
                 .frame(height: model.expanded ? geometry.size.height : model.cardHeight, alignment: .top)
-                .clipShape(RoundedRectangle(cornerRadius: Chrome.radius, style: .continuous))
-                .spotlightGlass()
+                .clipShape(Chrome.shape(open: model.expanded, height: model.cardHeight))
+                .spotlightGlass(open: model.expanded, height: model.cardHeight)
         }
     }
 }
@@ -380,6 +475,19 @@ struct DetailView: View {
         ScrollView { DetailContent(answer: answer, d: d, expanded: model.expanded).frame(minHeight: fill, alignment: .top) }
             .scrollIndicators(model.settled ? .automatic : .hidden)
             .scrollDisabled(!model.settled)
+            .onScrollGeometryChange(for: Bool.self) { $0.contentOffset.y + $0.contentInsets.top > 1 } action: { _, scrolled in
+                if model.expanded { model.scrolled = scrolled }
+            }
+            // Closed from further down, the working fades out where it stands and the card fades in at
+            // the top, so that what the glass closes on is the card: not the foot of a graph, with the card
+            // put in its place all at once at the end.
+            .animation(.easeOut(duration: 0.14)) { $0.opacity(model.handsOver && !model.expanded ? 0 : 1) }
+            .overlay(alignment: .top) {
+                if model.handsOver {
+                    CardFace(answer: answer).allowsHitTesting(false)
+                        .animation(.easeOut(duration: 0.2)) { $0.opacity(model.expanded ? 0 : 1) }
+                }
+            }
     }
 }
 
@@ -902,10 +1010,18 @@ final class RowTargetView: NSView {
     // when the pointer moves: the working scrolled under a pointer held still takes the shade off every
     // row it is not on, and puts it on the one it is.
     private func hover(_ now: Bool) {
+        // There is one pointer, and so one row lit: a row that was never told the pointer had left it,
+        // having moved from under it as the panel opened, is put out by the next.
+        if now, let other = RowTargetView.lit, other !== self {
+            other.inside = false
+            other.onHover(false)
+        }
+        if now { RowTargetView.lit = self } else if RowTargetView.lit === self { RowTargetView.lit = nil }
         guard now != inside else { return }
         inside = now
         onHover(now)
     }
+    nonisolated(unsafe) private static weak var lit: RowTargetView?
 
     // On it: inside the row's own box, and where the scroll view shows it. (visibleRect is no help here:
     // inside SwiftUI's scroll view it is the whole of what is shown, row or not.)
@@ -962,6 +1078,9 @@ final class RowTargetView: NSView {
         trackingAreas.forEach(removeTrackingArea)
         // The row's own box, and not .inVisibleRect, which here would be all that is shown.
         addTrackingArea(NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .mouseMoved, .activeAlways], owner: self))
+        // Moved or resized, and the area that would have told of the pointer leaving gone with it: looked
+        // at again, once SwiftUI has finished laying the panel out.
+        DispatchQueue.main.async { [weak self] in self?.look() }
     }
 
     override func mouseEntered(with event: NSEvent) { look() }

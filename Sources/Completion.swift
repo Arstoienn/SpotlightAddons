@@ -45,6 +45,7 @@ enum Completion {
         var function: String? = nil   // the function it is, for a function
         var kind: String? = nil       // the kind of argument it was offered as, for an argument
         var remembered: String? = nil // what its uses are counted under, where not its insertion: a unit, whatever the number before it
+        var near = false              // before the others with nothing else between them: a city in this Mac's time zone
         var group = 0                 // the form of the function it was offered for, the first form's first
     }
 
@@ -255,6 +256,7 @@ enum Completion {
         scored.sort { a, b in
             if a.score != b.score { return a.score > b.score }
             if a.uses != b.uses { return a.uses > b.uses }
+            if a.item.near != b.item.near { return a.item.near }
             if a.item.group != b.item.group { return a.item.group < b.item.group }
             return a.item.title.localizedStandardCompare(b.item.title) == .orderedAscending
         }
