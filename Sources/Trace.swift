@@ -199,11 +199,12 @@ struct Shading {
             if let previous = out.stretches.last, previous.lines == w { out.stretches[out.stretches.count - 1].xs = previous.xs.lowerBound...(x + cell) }
             else { out.stretches.append(Stretch(xs: x...(x + cell), lines: w)) }
         }
-        // A column to every fourth cell, and one beyond each edge.
-        for k in (Int((Double(low) / 4).rounded(.down)) - 1)...(Int((Double(high) / 4).rounded(.down)) + 1) {
-            let x = (Double(k) + 0.5) * cell * 4, i = min(max(Int((x / cell).rounded(.down)) - low, 0), lines.count - 1)
+        // A column to every cell, and one beyond each edge: no wider than a cell, so that where the
+        // curve's size changes along it, as x sin x does, the shading follows it down to a point at 0.
+        for k in (low - 1)...(high + 1) {
+            let x = (Double(k) + 0.5) * cell, i = min(max(k - low, 0), lines.count - 1)
             let nearby = lines[max(0, i - 4)...min(lines.count - 1, i + 4)]
-            if nearby.contains(where: { $0 < 1 }) { out.columns.append(Column(x: x, bands: bands(f, x, cell * 2, ys))) }
+            if nearby.contains(where: { $0 < 1 }) { out.columns.append(Column(x: x, bands: bands(f, x, cell / 2, ys))) }
         }
         return out
     }

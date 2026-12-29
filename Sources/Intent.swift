@@ -203,6 +203,7 @@ enum Analyzer {
         if let domain = Domain.parse(input) { return reading(.solveInRange(domain)) }
         // Several statements: values given to a formula or an expression, a system, or too few
         // equations for the unknowns, in that order.
+        if asked == nil, let restricted = Relation.restricted(input) { return reading(.relation(restricted)) }
         if LinearSystem.parts(input).count >= 2 {
             if let given = Given.parse(input) { return reading(.givenValues(given)) }
             if let system = LinearSystem.parse(input) { return reading(.linearSystem(system)) }

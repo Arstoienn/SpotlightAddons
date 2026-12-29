@@ -182,7 +182,8 @@ enum Latex {
                 } else if let plain = names[name] {
                     // a\sin x is a times sin x, kept apart: written together it would read asin, the arcsine.
                     if plain.first?.isLetter == true, out.last?.isLetter == true { out += " " }
-                    out += plain
+                    // \times after a vector or matrix is the cross product: × is kept apart from * (the dot product).
+                    out += name == "times" && out.trimmingCharacters(in: .whitespaces).hasSuffix("]") ? "×" : plain
                 } else {
                     return nil
                 }

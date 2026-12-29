@@ -125,9 +125,9 @@ way step by step, gives its CIE xyY, the nearest named colour and its contrast w
 
 | Typed | Gives |
 | --- | --- |
-| `red + blue`, `#FF0000 + #0000FF` | light added, channel by channel, no more than 255: `#FF00FF` |
-| `white - red` | light taken away, no less than 0: `#00FFFF` |
-| `red * 2`, `red / 2`, `(red + blue) / 2` | the light scaled, brighter or dimmer |
+| `red + blue`, `#FF0000 + #0000FF` | light added in linear light, as light adds: `#FF00FF` |
+| `white - red` | light taken away in linear light, no less than 0: `#00FFFF` |
+| `red * 2`, `red / 2`, `(red + blue) / 2` | the light scaled in linear light, brighter or dimmer: `(red + blue) / 2` is `#BC00BC`, half the light, not `#800080` |
 | `red * blue` | the channels multiplied, as light through two filters |
 | `red / blue` | refused: dividing by a colour has no meaning in light |
 | `mix(#FF0000, #0000FF)`, `mix(a, b, 25%)` | the two mixed, half and half or the first's share given, as Sass's `mix( )`: `#800080` |

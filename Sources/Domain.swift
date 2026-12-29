@@ -14,12 +14,8 @@ struct Domain {
 
     private static let relations: Set<Character> = ["<", ">", "≤", "≥"]
 
-    static func parse(_ input: String) -> Domain? {
-        let parts = LinearSystem.parts(input)
-        guard parts.count >= 2, let clause = parts.last, parts.dropLast().count == 1 else { return nil }
-        let equation = parts[0]
-        guard equation.contains("="), !equation.contains(where: { relations.contains($0) }) || equation.contains("≈") == false,
-              !clause.contains("=") || clause.contains("<=") || clause.contains(">=") else { return nil }
+    // What a range says of its letter: 0° ≤ x < 360°, x > 0, x ∈ [a, b), and each end open or closed.
+    static func bounds(_ clause: String) -> (name: String, lower: (value: Double, closed: Bool)?, upper: (value: Double, closed: Bool)?, degrees: Bool)? {
         var text = clause.replacingOccurrences(of: "<=", with: "≤").replacingOccurrences(of: ">=", with: "≥")
         // x ∈ [a, b) is a ≤ x < b.
         if let m = text.range(of: "^\\s*([A-Za-z])\\s*(?:∈|in)\\s*([\\[(])(.+),(.+)([\\])])\\s*$", options: .regularExpression) {
@@ -64,6 +60,18 @@ struct Domain {
             let (first, second) = (signs[0] == "≤" || signs[0] == "≥", signs[1] == "≤" || signs[1] == "≥")
             if rising { lower = (a, first); upper = (b, second) } else { lower = (b, second); upper = (a, first) }
         }
+        return (name, lower, upper, degrees)
+    }
+
+    static func parse(_ input: String) -> Domain? {
+        let parts = LinearSystem.parts(input)
+        guard parts.count >= 2, let clause = parts.last, parts.dropLast().count == 1 else { return nil }
+        let equation = parts[0]
+        guard equation.contains("="), !equation.contains(where: { relations.contains($0) }) || equation.contains("≈") == false,
+              !clause.contains("=") || clause.contains("<=") || clause.contains(">=") else { return nil }
+        guard let range = bounds(clause) else { return nil }
+        let (name, lower, upper) = (range.name, range.lower, range.upper)
+        var degrees = range.degrees
 
         // The equation, with its unknown in degrees where the range is.
         func marked(_ e: String) -> String {

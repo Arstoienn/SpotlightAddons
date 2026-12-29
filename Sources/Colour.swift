@@ -405,7 +405,7 @@ struct Colour {
     static func letter(_ i: Int) -> String { i < 26 ? String(UnicodeScalar(65 + i)!) : "C\(i + 1)" }
 
     // What the expression comes to, every operation on the way written down with the marks it joins.
-    // Each channel is kept between 0 and 255 after each operation, as a screen can show no more.
+    // Colours add, take away and scale as light does, in linear light; see below.
     static func evaluate(_ node: Node, _ inputs: [RGBA], _ operations: inout [Operation]) throws -> (Value, Int?, String) {
         switch node {
         case .colour(let i): return (.colour(inputs[i]), i, letter(i))
@@ -413,8 +413,14 @@ struct Colour {
         case .op(let op, let l, let r):
             let (a, am, at) = try evaluate(l, inputs, &operations)
             let (b, bm, bt) = try evaluate(r, inputs, &operations)
-            func clamp(_ v: Double) -> Double { min(1, max(0, v)) }
-            func each(_ x: RGBA, _ f: (Double) -> Double) -> RGBA { RGBA(r: clamp(f(x.clamped.r)), g: clamp(f(x.clamped.g)), b: clamp(f(x.clamped.b))) }
+            // Light adds in linear light, not on sRGB's curve, and on each colour as it truly is: a channel
+            // beyond 0...1 is a colour beyond sRGB, which adds as light all the same. Only light taken away or
+            // filtered cannot go below nought; nothing is cut off above, so a sum stays where its parts put it.
+            func lin(_ x: RGBA) -> (Double, Double, Double) { (RGBA.linear(x.r), RGBA.linear(x.g), RGBA.linear(x.b)) }
+            func build(_ l: (Double, Double, Double), floor: Bool) -> RGBA {
+                func c(_ v: Double) -> Double { RGBA.encode(floor ? max(0, v) : v) }
+                return RGBA(r: c(l.0), g: c(l.1), b: c(l.2))
+            }
             let made: RGBA
             switch (op, a, b) {
             case (_, .number(let p), .number(let q)):
@@ -426,18 +432,23 @@ struct Colour {
                 }
                 return (.number(v), nil, number(v, 4))
             case ("+", .colour(let x), .colour(let y)):
-                made = RGBA(r: clamp(x.clamped.r + y.clamped.r), g: clamp(x.clamped.g + y.clamped.g), b: clamp(x.clamped.b + y.clamped.b))
+                let (p, q) = (lin(x), lin(y))
+                made = build((p.0 + q.0, p.1 + q.1, p.2 + q.2), floor: false)
             case ("−", .colour(let x), .colour(let y)):
-                made = RGBA(r: clamp(x.clamped.r - y.clamped.r), g: clamp(x.clamped.g - y.clamped.g), b: clamp(x.clamped.b - y.clamped.b))
+                let (p, q) = (lin(x), lin(y))
+                made = build((p.0 - q.0, p.1 - q.1, p.2 - q.2), floor: true)
             case ("×", .colour(let x), .colour(let y)):
-                made = RGBA(r: x.clamped.r * y.clamped.r, g: x.clamped.g * y.clamped.g, b: x.clamped.b * y.clamped.b)
+                let (p, q) = (lin(x), lin(y))
+                made = build((max(0, p.0) * max(0, q.0), max(0, p.1) * max(0, q.1), max(0, p.2) * max(0, q.2)), floor: true)
             case ("×", .colour(let x), .number(let k)), ("×", .number(let k), .colour(let x)):
                 guard k >= 0 else { throw Refusal(reason: "Light cannot be scaled by a number below nought.") }
-                made = each(x) { $0 * k }
+                let p = lin(x)
+                made = build((p.0 * k, p.1 * k, p.2 * k), floor: false)
             case ("÷", .colour(let x), .number(let k)):
                 guard k != 0 else { throw Refusal(reason: "Division by nought.") }
                 guard k > 0 else { throw Refusal(reason: "Light cannot be divided by a number below nought.") }
-                made = each(x) { $0 / k }
+                let p = lin(x)
+                made = build((p.0 / k, p.1 / k, p.2 / k), floor: false)
             case ("÷", _, .colour):
                 throw Refusal(reason: "Dividing by a colour has no meaning in light, and a channel of 0 would be division by nought.")
             default:
@@ -943,37 +954,40 @@ struct Colour {
         return finished(solutions)
     }
 
-    // One operation on light, channel by channel, in 0 to 255.
+    // One operation on light, channel by channel, in linear light (0 to 1, white being 1).
     private static func step(_ operation: Operation) -> Step {
         let x = operation.result
-        func v(_ c: Double) -> String { number(c * 255, 1) }
+        func v(_ c: Double) -> String { number(c, 4) }
         func line(_ name: String, _ pick: (RGBA) -> Double) -> String {
-            let out = v(pick(x))
+            let out = v(RGBA.linear(pick(x)))
+            func l(_ c: RGBA) -> Double { RGBA.linear(pick(c)) }
+            let shown = " → \(number(pick(x.clamped) * 255, 1))"
             switch (operation.op, operation.left, operation.right) {
             case ("×", .colour(let a), .colour(let b)):
-                return "\(name) = \(v(pick(a.clamped))) × \(v(pick(b.clamped)))/255 = \(out)"
+                return "\(name) = \(v(max(0, l(a)))) × \(v(max(0, l(b)))) = \(out)" + shown
             case (_, .colour(let a), .colour(let b)):
-                let raw = pick(a.clamped) * 255 + (operation.op == "+" ? 1 : -1) * pick(b.clamped) * 255
-                return "\(name) = \(v(pick(a.clamped))) \(operation.op) \(v(pick(b.clamped))) = \(number(raw, 1))" + (abs(raw - pick(x) * 255) > 1e-6 ? " → \(out)" : "")
+                let raw = l(a) + (operation.op == "+" ? 1 : -1) * l(b)
+                return "\(name) = \(v(l(a))) \(operation.op) \(v(l(b))) = \(number(raw, 4))" + (abs(raw - RGBA.linear(pick(x))) > 1e-9 ? " → \(out)" : "") + shown
             case (_, .colour(let a), .number(let k)), (_, .number(let k), .colour(let a)):
-                let raw = operation.op == "×" ? pick(a.clamped) * 255 * k : pick(a.clamped) * 255 / k
-                return "\(name) = \(v(pick(a.clamped))) \(operation.op) \(number(k, 4)) = \(number(raw, 1))" + (abs(raw - pick(x) * 255) > 1e-6 ? " → \(out)" : "")
+                let raw = operation.op == "×" ? l(a) * k : l(a) / k
+                return "\(name) = \(v(l(a))) \(operation.op) \(number(k, 4)) = \(number(raw, 4))" + shown
             default: return ""
             }
         }
         let math = t([line("R") { $0.r }, line("G") { $0.g }, line("B") { $0.b }].joined(separator: ",  "))
+        let curve = " Each is first made linear, and the result is put back on sRGB's curve (the number after →, of 255)."
         switch (operation.op, operation.left, operation.right) {
         case ("+", _, _):
-            return Step(label: "Adding the light of each channel: \(operation.text)", math: math, note: "Light adds: each channel is the sum, and no more than 255.")
+            return Step(label: "Adding the light of each channel: \(operation.text)", math: math, note: "Light adds in linear light: each channel is the sum." + curve)
         case ("−", _, _):
-            return Step(label: "Taking away the light of each channel: \(operation.text)", math: math, note: "Each channel is the difference, and no less than 0.")
+            return Step(label: "Taking away the light of each channel: \(operation.text)", math: math, note: "Each channel is the difference in linear light, and no less than 0." + curve)
         case ("×", .colour, .colour):
             return Step(label: "Multiplying the channels: \(operation.text)", math: math,
-                        note: "Each channel is the product of the two as fractions of 255: light through one filter and then the other.")
+                        note: "Each channel is the product of the two in linear light: light through one filter and then the other." + curve)
         case ("×", _, _):
-            return Step(label: "Scaling the light: \(operation.text)", math: math, note: "Each channel is multiplied, and no more than 255.")
+            return Step(label: "Scaling the light: \(operation.text)", math: math, note: "Each channel is multiplied in linear light." + curve)
         default:
-            return Step(label: "Dividing the light: \(operation.text)", math: math, note: "Each channel is divided: the same colour, dimmer.")
+            return Step(label: "Dividing the light: \(operation.text)", math: math, note: "Each channel is divided in linear light: the same colour, dimmer." + curve)
         }
     }
 

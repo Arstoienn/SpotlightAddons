@@ -65,7 +65,10 @@ struct MatrixValue {
                 at += 1
                 let right = try unary()
                 operations += 1
-                left = try MatrixValue.combine(c == "/" || c == "÷" ? "/" : "*", left, right)
+                // × between two vectors is the cross product, written "x" for combine; · and * are the dot product.
+                var crossed = false
+                if c == "×", case .vector = left, case .vector = right { crossed = true }
+                left = try MatrixValue.combine(c == "/" || c == "÷" ? "/" : crossed ? "x" : "*", left, right)
             }
             return left
         }
@@ -182,6 +185,7 @@ struct MatrixValue {
             }
             throw Failure()
         case (.vector(let u), .vector(let v)):
+            if op == "*" || op == "x" { return try apply(op == "*" ? "dot" : "cross", [a, b]) }
             guard u.count == v.count, op == "+" || op == "-" else { throw Failure() }
             return .vector(zip(u, v).map { op == "+" ? $0 + $1 : $0 - $1 })
         case (.matrix(let m), .matrix(let n)):

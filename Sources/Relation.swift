@@ -16,9 +16,52 @@ struct Relation {
     let form: Form
     let name: String       // y, or f in f(x) = …
     let variable: String   // x, or t in f(t) = …
-    let equation: Math     // as it is printed
+    var equation: Math     // as it is printed
     var named = false      // written with its name and variable, f(x) = …
     var ofAngle = false    // in an angle, as sin(θ) = x: its axes are known by its own letters
+    var restriction: Restriction? = nil   // y = x sin x, −3 ≤ x ≤ 3: only that part of the curve is the relation
+
+    // The part of the x-axis a function is wanted on, each end open or closed.
+    struct Restriction {
+        var lower: (value: Double, closed: Bool)?
+        var upper: (value: Double, closed: Bool)?
+        var name: String
+
+        func contains(_ x: Double) -> Bool {
+            if let (lo, closed) = lower, closed ? x < lo - 1e-12 * max(1, abs(lo)) : x <= lo { return false }
+            if let (hi, closed) = upper, closed ? x > hi + 1e-12 * max(1, abs(hi)) : x >= hi { return false }
+            return true
+        }
+        // Where to look for what the curve does: its own bounds, and 50 either side where it has none.
+        func window(_ fallback: ClosedRange<Double>) -> ClosedRange<Double> {
+            let lo = lower?.value ?? fallback.lowerBound, hi = upper?.value ?? fallback.upperBound
+            return lo <= hi ? lo...hi : fallback
+        }
+        var text: String {
+            switch (lower, upper) {
+            case (let lo?, let hi?): return "\(decimal(lo.value)) \(lo.closed ? "≤" : "<") \(name) \(hi.closed ? "≤" : "<") \(decimal(hi.value))"
+            case (let lo?, nil): return "\(name) \(lo.closed ? "≥" : ">") \(decimal(lo.value))"
+            case (nil, let hi?): return "\(name) \(hi.closed ? "≤" : "<") \(decimal(hi.value))"
+            default: return ""
+            }
+        }
+    }
+
+    // y = x sin x, {−3 ≤ x ≤ 3}: a function with the range of x it is wanted on, after a comma and in braces or
+    // not, or after for / where / on. Only a function of x, with the range on its own variable.
+    static func restricted(_ input: String) -> Relation? {
+        let parts = LinearSystem.parts(input)
+        guard parts.count == 2, parts[0].filter({ $0 == "=" }).count == 1 else { return nil }
+        var clause = parts[1]
+        // Braces arrive as brackets, the way they are read for LaTeX.
+        if let first = clause.first, let last = clause.last, ["{}", "()"].contains(String([first, last])) { clause = String(clause.dropFirst().dropLast()) }
+        clause = clause.replacingOccurrences(of: "^\\s*(?:for|where|when|on|if|domain)\\s+", with: "", options: [.regularExpression, .caseInsensitive])
+        guard let range = Domain.bounds(clause), !range.degrees, range.lower != nil || range.upper != nil,
+              var relation = parse(parts[0]), case .function = relation.form, relation.variable == range.name else { return nil }
+        relation.restriction = Restriction(lower: range.lower.map { ($0.value, $0.closed) }, upper: range.upper.map { ($0.value, $0.closed) }, name: range.name)
+        relation.equation = row(relation.equation, t(",   " + relation.restriction!.text))
+        return relation
+    }
 
     // MARK: - Reading
 
@@ -157,14 +200,14 @@ struct Relation {
     // Where it is zero: g(x, y) = left − right.
     var g: (Double, Double) -> Double {
         switch form {
-        case .function(let f, _): return { x, y in y - f.eval(x) }
+        case .function(let f, _): return { [restriction] x, y in restriction?.contains(x) == false ? .nan : y - f.eval(x) }
         case .implicit(let l, let r): return { x, y in l.eval(0, ["x": x, "y": y]) - r.eval(0, ["x": x, "y": y]) }
         }
     }
 
     // A function's own value, where it is one.
     var f: ((Double) -> Double)? {
-        if case .function(let e, _) = form { return { e.eval($0) } }
+        if case .function(let e, _) = form { return { [restriction] x in restriction?.contains(x) == false ? .nan : e.eval(x) } }
         return nil
     }
 
@@ -383,6 +426,11 @@ struct Relation {
         return flat ? (nil, []) : found
     }
     private var xCrossings: (shown: Math?, values: [Double]) {
+        // On a range, the zeros in it and no others, found over the range itself.
+        if let restriction {
+            let found = Relation.zeros({ self.g($0, 0) }, in: restriction.window(-50...50)).filter(restriction.contains)
+            return (found.isEmpty ? nil : row(t("\(variable) = "), Relation.shortened(found)), found)
+        }
         if case .function(let e, let zero) = form, variable == "x" || Relation.onlyAngle(e), !Relation.quickens(e), let d = Solver.details(zero), d.name == variable, !d.solutions.isEmpty,
            !d.solutions.contains(where: { $0.plain.contains("No") || $0.plain.contains("ℝ") }) {
             let values = d.roots.isEmpty ? Relation.zeros({ self.g($0, 0) }) : Relation.onlyAngle(e) ? Relation.settled(d.roots, e.eval) : d.roots
@@ -403,6 +451,11 @@ struct Relation {
 
     // The card's line: what the curve is.
     var headline: String {
+        let plain = unrestrictedHeadline
+        return restriction.map { plain + ", for \($0.text)" } ?? plain
+    }
+
+    private var unrestrictedHeadline: String {
         switch shape {
         case .line(let m, let c): return "Straight line with gradient \(Relation.value(m).plain) and y-intercept \(Relation.value(c).plain)"
         case .vertical(let a): return "Vertical line x = \(Relation.value(a).plain)"
@@ -416,7 +469,7 @@ struct Relation {
         case .curve:
             guard let f else { return "Curve in x and y" }
             // A curve is told by its turning points, where it has a few, and otherwise by where it meets the y-axis.
-            let turns = Relation.turningPoints(f)
+            let turns = Relation.turningPoints(f, in: restriction?.window(-20...20) ?? -20...20).filter { restriction?.contains($0.x) ?? true }
             if (1...2).contains(turns.count) {
                 return "Curve with " + turns.map { "a \($0.minimum ? "minimum" : "maximum") at \(Relation.point(($0.x, $0.y)).plain)" }.joined(separator: " and ")
             }
@@ -437,6 +490,16 @@ struct Relation {
     var details: Details {
         var steps: [Step] = [], features: [Math] = [], marks: [CGPoint] = []
         let x = variable, label = named ? "\(name)(\(x))" : name
+
+        if let restriction {
+            steps.append(Step(label: "Restricting the domain", math: t(restriction.text), note: "Only the part of the curve with \(restriction.text) is drawn."))
+            // A closed end belongs to the curve, and is marked where the curve stops.
+            for end in [restriction.lower, restriction.upper] {
+                guard let (at, closed) = end, closed, let y = f?(at), y.isFinite else { continue }
+                features.append(row(t("Endpoint: "), Relation.point((at, Relation.tidy(y)))))
+                marks.append(CGPoint(x: at, y: Relation.tidy(y)))
+            }
+        }
 
         switch shape {
         case .line(let m, let c):
@@ -484,13 +547,13 @@ struct Relation {
             marks += Relation.nearest(ys, 8).map { CGPoint(x: 0, y: $0) }
         }
         if let f, case .curve = shape {
-            let turns = Relation.turningPoints(f)
+            let turns = Relation.turningPoints(f, in: restriction?.window(-20...20) ?? -20...20).filter { restriction?.contains($0.x) ?? true }
             if !turns.isEmpty, turns.count <= 6 {
                 let shown: [Math] = turns.enumerated().flatMap { i, p -> [Math] in
                     (i == 0 ? [] : [t(";  ")]) + [Relation.point((p.x, p.y)), t(p.minimum ? " minimum" : " maximum")]
                 }
                 steps.append(Step(label: "Locating the turning points", math: .row(shown),
-                                  note: "These are where the gradient is zero and changes sign, for −20 ≤ \(x) ≤ 20."))
+                                  note: "These are where the gradient is zero and changes sign, for \(restriction?.text ?? "−20 ≤ \(x) ≤ 20")."))
                 for p in turns {
                     features.append(row(t(p.minimum ? "Local minimum: " : "Local maximum: "), Relation.point((p.x, p.y))))
                     marks.append(CGPoint(x: p.x, y: p.y))
@@ -521,6 +584,14 @@ struct Relation {
             let lowX = points.map(\.x).min()!, highX = points.map(\.x).max()!
             let padX = max(1, 0.4 * (highX - lowX)), padY = max(1, 0.6 * (highY - lowY))
             d.graph?.frame = ((Double(lowX) - padX)...(Double(highX) + padX), (Double(lowY) - padY)...(Double(highY) + padY))
+        }
+        // A range with both its ends: the graph opens on it, as tall as the curve is over it.
+        if let restriction, let f, let lo = restriction.lower?.value, let hi = restriction.upper?.value, hi > lo {
+            let values = (0...400).map { f(lo + (hi - lo) * Double($0) / 400) }.filter(\.isFinite)
+            if let low = values.min(), let high = values.max() {
+                let padX = 0.15 * (hi - lo), padY = high - low > 1e-9 ? 0.2 * (high - low) : 1
+                d.graph?.frame = ((lo - padX)...(hi + padX), (low - padY)...(high + padY))
+            }
         }
         // One with nothing marked on it, as csc x, opens on a turn either side, as tall as most of the curve.
         if d.graph?.frame == nil, points.count < 2, let f, case .function(let e, _) = form, Relation.onlyAngle(e) {
