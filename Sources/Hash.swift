@@ -145,10 +145,10 @@ struct Hash {
 
     private var size: String { bytes.count == 1 ? "1 byte" : "\(bytes.count) bytes" }
 
-    // The card has one line: all of the digest in hexadecimal or decimal, which it shrinks to
-    // fit, and the start of it in binary.
+    // The card has the start of it, as much as is read at the answer's size: enough to know it by. All of it is
+    // in the working, and is what is copied.
     var solution: Solution {
-        let shown = format == .binary ? String(binary.prefix(48)) + "…" : written
+        let shown = written.count <= 32 ? written : written.prefix(28) + "…"
         return Solution(exact: shown, approx: "\(algorithm.rawValue) digest of \(size), in \(format.rawValue)")
     }
 
@@ -159,9 +159,19 @@ struct Hash {
         let listed = bytes.prefix(16).map { String(format: "%02x", $0) }.joined(separator: " ") + (bytes.count > 16 ? " …" : "")
         d.steps.append(Step(label: "Encoding the message as UTF-8", math: bytes.isEmpty ? nil : t(listed),
                             note: bytes.isEmpty ? "The message is empty: there are no bytes." : "The message is \(size), written here in hexadecimal."))
+        // All of it, a line to be read at a time; copied, any line gives the whole.
+        if written.count > 32, format != .binary {
+            let digits = Array(written), groups = stride(from: 0, to: digits.count, by: format == .hexadecimal ? 8 : 40).map { String(digits[$0..<min($0 + (format == .hexadecimal ? 8 : 40), digits.count)]) }
+            let across = format == .hexadecimal ? 4 : 1
+            d.solutions = stride(from: 0, to: groups.count, by: across).map { t(groups[$0..<min($0 + across, groups.count)].joined(separator: " ")) }
+            d.whole = written
+        }
+        let short = algorithm.rawValue.replacingOccurrences(of: "-", with: "")
+        d.bishop = (Bishop(digest).text(short), Bishop.fingerprint(digest, short))
+        d.title = "Digest"
         let bits = digest.count * 8
         d.steps.append(Step(label: "Applying \(algorithm.rawValue)", math: nil,
-                            note: "The message is padded to a multiple of 512 bits and compressed block by block, which gives a digest of \(bits) bits."))
+                            note: "The message is padded to a multiple of \([.sha512, .sha384].contains(algorithm) ? 1024 : 512) bits and compressed block by block, which gives a digest of \(bits) bits."))
         switch format {
         case .hexadecimal:
             break

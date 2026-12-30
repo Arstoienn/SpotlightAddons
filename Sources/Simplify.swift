@@ -73,6 +73,35 @@ struct Simplification {
         }
     }
 
+    // Each bracket multiplied out and nothing yet collected: 9x² − 6x + 1 − 9x² + 24x − 16.
+    private var opened: Math? {
+        func terms(_ e: Expr, _ minus: Bool) -> [(Bool, Expr)] {
+            switch e {
+            case .op("+", let a, let b): return terms(a, minus) + terms(b, minus)
+            case .op("-", let a, let b): return terms(a, minus) + terms(b, !minus)
+            case .neg(let a): return terms(a, !minus)
+            default: return [(minus, e)]
+            }
+        }
+        let parts = terms(expr, false)
+        guard parts.count > 1, parts.count <= 8, parts.contains(where: { Simplification.multipliesSums($0.1) || Simplification.distributes($0.1) }) else { return nil }
+        var out: [Math] = []
+        for (minus, e) in parts {
+            guard let made = Simplification.collected(e).map({ Simplification.sorted($0, letters) }), made.count <= 8 else { return nil }
+            for (c, p) in made {
+                let term: Term = (minus ? -c : c, p), text = math([term]).plain, negative = text.hasPrefix("−")
+                out.append(t(out.isEmpty ? (negative ? "−" : "") : negative ? " − " : " + "))
+                out.append(math([(negative ? -term.coefficient : term.coefficient, p)]))
+            }
+        }
+        return .row(out)
+    }
+    private static func distributes(_ e: Expr) -> Bool {
+        func isSum(_ e: Expr) -> Bool { if case .op(let o, _, _) = e { o == "+" || o == "-" } else { false } }
+        if case .op("*", let a, let b) = e { return isSum(a) || isSum(b) || distributes(a) || distributes(b) }
+        return false
+    }
+
     // The one C or P that is the whole of it, with a letter in it: C(n, 2), P(r, r + 1).
     var lone: Choice? {
         guard case .op(let o, let a, let b) = expr, o == "⒞" || o == "⒫", a.mentionsLetter || b.mentionsLetter else { return nil }
@@ -414,6 +443,11 @@ struct Simplification {
         // One term typed, m⁴z⁻¹·mz³, has its powers put together; several have their like terms collected.
         var single = true
         if case .op(let o, _, _) = expr, o == "+" || o == "-" { single = false }
+        if let opened, opened.plain != sum.plain, opened.plain != typed.plain {
+            d.steps.append(Step(label: "Expanding the brackets", math: row(t("= "), opened)))
+            d.steps.append(Step(label: "Collecting like terms", math: row(t("= "), sum)))
+            return d
+        }
         if sum.plain != typed.plain { d.steps.append(Step(label: multiplied ? "Multiplying out and collecting like terms" : single ? "Combining the powers" : "Collecting like terms", math: row(t("= "), sum))) }
         if factor != nil, !multiplied { d.steps.append(Step(label: "Taking out the common factor", math: row(t("= "), result))) }
         return d

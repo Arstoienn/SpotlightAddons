@@ -75,7 +75,7 @@ struct CircuitDiagram: View {
             .frame(maxWidth: .infinity)
             if probe != nil, !layout.inputs.isEmpty {
                 Text("Click an input to switch it between 0 and 1, or a row of the truth table to set them all; the wires carrying 1 are lit.")
-                    .font(.system(size: 11)).foregroundStyle(.tertiary)
+                    .font(.system(size: 11)).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
@@ -127,10 +127,9 @@ struct CircuitDiagram: View {
         guard probe != nil else { return }
         // Each input's value before its name, and each output's after its name: 1 lit, 0 faint.
         func badge(_ value: Bool, at point: CGPoint) {
-            let box = CGRect(x: point.x - 8, y: point.y - 8, width: 16, height: 16)
-            context.fill(Path(roundedRect: box, cornerRadius: 4), with: .color(value ? live : Color.primary.opacity(0.08)))
-            context.draw(Text(value ? "1" : "0").font(.system(size: 11, weight: .bold, design: .monospaced)).foregroundStyle(value ? Color.white : Color.secondary),
-                         at: point)
+            let side = SwitchBadge.side, box = CGRect(x: point.x - side / 2, y: point.y - side / 2, width: side, height: side)
+            context.fill(Path(roundedRect: box, cornerRadius: SwitchBadge.corner), with: .color(SwitchBadge.ground(value)))
+            context.draw(SwitchBadge.figure(value), at: point)
         }
         for end in layout.inputs { badge(on(end.node), at: CGPoint(x: end.at.x - end.labelWidth - 18, y: end.at.y)) }
         for end in layout.outputs { badge(on(end.node), at: CGPoint(x: end.at.x + end.labelWidth + 18, y: end.at.y)) }
@@ -211,5 +210,17 @@ private final class PointClickView: NSView {
     override func mouseUp(with event: NSEvent) {
         let p = convert(event.locationInWindow, from: nil)
         if bounds.contains(p) { action(p) }
+    }
+}
+
+// A switch: 1, lit, or 0, faint. The inputs of a circuit have it, and the options of a command.
+struct SwitchBadge: View {
+    let on: Bool
+    static let side: CGFloat = 16, corner: CGFloat = 4
+    static func ground(_ on: Bool) -> Color { on ? Color.accentColor : Color.primary.opacity(0.08) }
+    static func figure(_ on: Bool) -> Text { Text(on ? "1" : "0").font(.system(size: 11, weight: .bold, design: .monospaced)).foregroundStyle(on ? Color.white : Color.secondary) }
+
+    var body: some View {
+        RoundedRectangle(cornerRadius: SwitchBadge.corner).fill(SwitchBadge.ground(on)).overlay(SwitchBadge.figure(on)).frame(width: SwitchBadge.side, height: SwitchBadge.side)
     }
 }

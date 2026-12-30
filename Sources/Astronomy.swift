@@ -273,7 +273,15 @@ struct Kind {
     var units: [String] = []                // offered once a number is typed, in this order
     var bare: String? = nil                 // the unit of a number typed with none: kg, m, arcsec
 
-    static func of(_ name: String) -> Kind { table[name] ?? Kind(title: "a " + name.replacingOccurrences(of: "_", with: " "), dimension: nil, symbol: "", fromBody: { _ in nil }) }
+    private static func article(_ name: String) -> String {
+        switch name {
+        case "observer": return "a city or coordinates"
+        case "datetime": return "a time"
+        case "orbit object": return "an orbit"
+        default: return ("aeiou".contains(name.first ?? "x") ? "an " : "a ") + name
+        }
+    }
+    static func of(_ name: String) -> Kind { table[name] ?? Kind(title: article(name.replacingOccurrences(of: "_", with: " ")), dimension: nil, symbol: "", fromBody: { _ in nil }) }
 
     static let table: [String: Kind] = [
         "mass": Kind(title: "a mass", dimension: .mass, symbol: "M", fromBody: { $0.mass }, units: ["M☉", "M⊕", "M_J", "kg"], bare: "kg"),
@@ -432,7 +440,7 @@ struct AstronomyCatalogue: Catalogue {
         // The times most asked for, in the city's own time where there is one, and in this Mac's otherwise.
         if parameter.kind == "datetime" {
             snippets = [("now", "At this moment"), ("today 9pm", "Local time"), ("tomorrow 9pm", "Local time")].map {
-                Completion.Item(title: $0.0, detail: $0.1, insertion: $0.0, near: $0.0 == "now")
+                Completion.Item(title: $0.0, detail: $0.1, insertion: $0.0, near: true)
             }
         }
         for method in AstronomyEngine.methods {
@@ -443,10 +451,10 @@ struct AstronomyCatalogue: Catalogue {
             let value = args[index].trimmingCharacters(in: .whitespaces)
             if let defaultValue = method.parameters[index].default, parameter.kind.hasPrefix("model_"),
                !snippets.contains(where: { $0.insertion == "\"" + defaultValue + "\"" }) {
-                snippets.append(Completion.Item(title: defaultValue, detail: "Model · " + method.name, insertion: "\"" + defaultValue + "\""))
+                snippets.append(Completion.Item(title: defaultValue, detail: "Model for " + AstronomyWorkingText.name(method.name).lowercased(), insertion: "\"" + defaultValue + "\""))
             }
             if !snippets.contains(where: { $0.insertion == value }), !value.contains("=") {
-                snippets.append(Completion.Item(title: value, detail: "Example · " + method.name, insertion: value))
+                snippets.append(Completion.Item(title: value, detail: "Example from " + AstronomyWorkingText.name(method.name).lowercased(), insertion: value))
             }
         }
         let kind = Kind.of(parameter.kind)

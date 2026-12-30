@@ -376,7 +376,7 @@ struct Relation {
     // MARK: - The card and the working
 
     // Exactly where that is sure: 3/2, 1 + √2, and π/2 or 2π, a multiple of π being the x-intercept of a sine.
-    private static func value(_ x: Double) -> Math {
+    static func value(_ x: Double) -> Math {
         if x != 0, let (p, q) = rational(x / Double.pi), q <= 12, abs(p) <= 48, abs(Double(p) / Double(q) * Double.pi - x) < 1e-10 {
             let top = abs(p) == 1 ? "π" : "\(abs(p))π"
             return t((p < 0 ? "−" : "") + (q == 1 ? top : top + "/\(q)"))
@@ -469,18 +469,49 @@ struct Relation {
         case .curve:
             guard let f else { return "Curve in x and y" }
             // A curve is told by its turning points, where it has a few, and otherwise by where it meets the y-axis.
-            let turns = Relation.turningPoints(f, in: restriction?.window(-20...20) ?? -20...20).filter { restriction?.contains($0.x) ?? true }
+            let turns = turns(f)
             if (1...2).contains(turns.count) {
-                return "Curve with " + turns.map { "a \($0.minimum ? "minimum" : "maximum") at \(Relation.point(($0.x, $0.y)).plain)" }.joined(separator: " and ")
+                let said = turns.map { ($0.minimum ? "minimum" : "maximum", Relation.point(($0.x, $0.y)).plain) }
+                let whole = "Curve with " + said.map { "a \($0.0) at \($0.1)" }.joined(separator: " and "), bare = said.map { "\($0.0) \($0.1)" }.joined(separator: ", ")
+                // As much as is read at a glance: the points themselves under it, where they are long (turnsBeneath).
+                if whole.count <= 48 { return whole }
+                if bare.count <= 42 { return bare.prefix(1).uppercased() + bare.dropFirst() }
+                return turns.count == 2 && turns[0].minimum == turns[1].minimum ? "Curve with two \(turns[0].minimum ? "minima" : "maxima")" : "Curve with " + said.map { "a \($0.0)" }.joined(separator: " and ")
             }
             let y = f(0)
             return y.isFinite ? "Curve through \(Relation.point((0, Relation.tidy(y))).plain)" : "Curve not meeting the \(up)-axis"
         }
     }
 
+    // Of a curve that is y in terms of x, over all of it.
+    private var asymptotes: Asymptotes? {
+        guard restriction == nil, across == "x", up == "y", case .curve = shape, case .function(let e, _) = form, let f else { return nil }
+        let found = Asymptotes(e, f)
+        return found.isEmpty && found.holes.isEmpty ? nil : found
+    }
+
+    // The turning points, each where the derivative is zero to the last figure, so that 1 − √2 can be told for what it is.
+    private func turns(_ f: @escaping (Double) -> Double) -> [(x: Double, y: Double, minimum: Bool)] {
+        let found = Relation.turningPoints(f, in: restriction?.window(-20...20) ?? -20...20).filter { restriction?.contains($0.x) ?? true }
+        guard case .function(let e, _) = form, let slope = Algebra.differentiated(e).map(Algebra.cleaned) else { return found.map { ($0.x, $0.y, $0.minimum) } }
+        return found.map { p in
+            var (a, b) = (p.x - 1e-4, p.x + 1e-4)
+            let (sa, sb) = (slope.eval(a), slope.eval(b))
+            guard sa.isFinite, sb.isFinite, (sa < 0) != (sb < 0) else { return (p.x, p.y, p.minimum) }
+            for _ in 0..<70 { let c = (a + b) / 2; if (slope.eval(c) < 0) == (sa < 0) { a = c } else { b = c } }
+            let x = Relation.tidy((a + b) / 2), y = f(x)
+            return y.isFinite ? (x, Relation.tidy(y), p.minimum) : (p.x, p.y, p.minimum)
+        }
+    }
+
     var solution: Solution {
         var facts: [String] = []
         let xs = xIntercepts.values, ys = yIntercepts
+        // The turning points not said above, to three places; exactly in the working.
+        if case .curve = shape, let f, headline.hasPrefix("Curve with"), !headline.contains("(") {
+            func short(_ v: Double) -> String { abs(v) >= 0.01 && abs(v) < 1e5 ? decimal((v * 1000).rounded() / 1000) : decimal(v) }
+            facts.append(turns(f).map { "\($0.minimum ? "minimum" : "maximum") (\(short($0.x)), \(short($0.y)))" }.joined(separator: ", "))
+        }
         if !xs.isEmpty, xs.count <= 4 { facts.append("\(across)-intercept\(xs.count == 1 ? "" : "s") " + Relation.list(xs).plain) }
         if !ys.isEmpty, ys.count <= 4 { facts.append("\(up)-intercept\(ys.count == 1 ? "" : "s") " + Relation.list(ys).plain) }
         if case .circle(_, let r) = shape, abs(r - r.rounded()) > 1e-9 { facts.insert("radius ≈ " + decimal(r), at: 0) }
@@ -546,8 +577,10 @@ struct Relation {
             features.append(row(t("\(up)-intercept\(ys.count == 1 ? "" : "s"): "), Relation.shortened(ys)))
             marks += Relation.nearest(ys, 8).map { CGPoint(x: 0, y: $0) }
         }
+        let asymptotes = asymptotes
+        if let asymptotes { steps += asymptotes.steps(x) }
         if let f, case .curve = shape {
-            let turns = Relation.turningPoints(f, in: restriction?.window(-20...20) ?? -20...20).filter { restriction?.contains($0.x) ?? true }
+            let turns = turns(f)
             if !turns.isEmpty, turns.count <= 6 {
                 let shown: [Math] = turns.enumerated().flatMap { i, p -> [Math] in
                     (i == 0 ? [] : [t(";  ")]) + [Relation.point((p.x, p.y)), t(p.minimum ? " minimum" : " maximum")]
@@ -560,6 +593,8 @@ struct Relation {
                 }
             }
         }
+
+        if let asymptotes { features += asymptotes.features(x) }
 
         // One mark for a point reached twice, as the origin is both intercepts of y = x².
         var points: [CGPoint] = []
@@ -575,7 +610,7 @@ struct Relation {
         var d = Details(name: x, equation: equation, steps: steps, solutions: features.isEmpty ? [t(headline)] : features,
                         note: nil, f: f ?? { _ in .nan }, roots: [])
         d.title = "Features"
-        d.graph = Graph(xName: x, yName: label, curves: [curve], points: points.filter { abs($0.x) < 1e6 && abs($0.y) < 1e6 })
+        d.graph = Graph(xName: x, yName: label, curves: [curve] + (asymptotes?.curves(x) ?? []), points: points.filter { abs($0.x) < 1e6 && abs($0.y) < 1e6 })
         // Named where they are not x and y: x may be up, in sin(θ) = x.
         if across != "x" || up != "y" { d.graph?.titles = (across, label) }
         // A curve that turns opens on its turning points and intercepts, with room round them, and not
@@ -584,6 +619,17 @@ struct Relation {
             let lowX = points.map(\.x).min()!, highX = points.map(\.x).max()!
             let padX = max(1, 0.4 * (highX - lowX)), padY = max(1, 0.6 * (highY - lowY))
             d.graph?.frame = ((Double(lowX) - padX)...(Double(highX) + padX), (Double(lowY) - padY)...(Double(highY) + padY))
+        }
+        // With asymptotes, on more of it either way, for the curve to be seen nearing them.
+        if let asymptotes, !asymptotes.isEmpty {
+            let across = points.map { Double($0.x) } + asymptotes.upright, low = across.min() ?? 0, high = across.max() ?? 0
+            let reach = max(5, 0.8 * (high - low)), (a, b) = (low - reach, high + reach)
+            var heights = points.map { Double($0.y) }
+            if let f { heights += [a, b, a + reach / 2, b - reach / 2].map(f).filter { $0.isFinite && abs($0) < 60 } }
+            heights += asymptotes.lines.flatMap { l in [l.side == "x → ∞" ? l.c : l.m * a + l.c, l.side == "x → −∞" ? l.c : l.m * b + l.c] }
+            if let least = heights.min(), let most = heights.max() {
+                let pad = max(1.5, 0.15 * (most - least)); d.graph?.frame = (a...b, (least - pad)...(most + pad))
+            }
         }
         // A range with both its ends: the graph opens on it, as tall as the curve is over it.
         if let restriction, let f, let lo = restriction.lower?.value, let hi = restriction.upper?.value, hi > lo {

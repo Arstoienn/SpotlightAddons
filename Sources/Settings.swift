@@ -40,7 +40,7 @@ final class SettingsPages: NSTabViewController {
     private static let pages: [(id: String, title: String, symbol: String, height: CGFloat, view: AnyView)] = [
         ("general", "General", "gearshape", 660, AnyView(GeneralSettings())),
         ("answers", "Answers", "equal.square", 600, AnyView(AnswersSettings())),
-        ("cards", "Cards", "rectangle.stack", 400, AnyView(CardsSettings())),
+        ("cards", "Cards", "rectangle.stack", 510, AnyView(CardsSettings())),
         ("constants", "Constants", "atom", 450, AnyView(ConstantsSettings())),
     ]
 
@@ -374,7 +374,7 @@ struct AnswersSettings: View {
                 } label: {
                     RowLabel(title: "A line of the working copies", detail: "A right-click copies the other form.")
                 }
-                Switch(title: "Return copies the answer", detail: "Applies while the pointer is on the card; elsewhere Return remains Spotlight's.", isOn: $returnCopies)
+                Switch(title: "Return copies the answer", detail: "Applies while the pointer is on the card; on a line of the working, that line is copied. Elsewhere Return remains Spotlight's.", isOn: $returnCopies)
             } header: {
                 Text("Copying")
             } footer: {
@@ -530,7 +530,7 @@ private struct ConstantRow: View {
                     .buttonStyle(.borderless)
                     .help("Removes \(name)")
             }
-            Toggle("", isOn: $isOn).labelsHidden().toggleStyle(.switch).controlSize(.small)
+            Toggle("", isOn: $isOn).labelsHidden().toggleStyle(.switch).controlSize(.mini)
         }
         .opacity(isOn ? 1 : 0.5)
     }
@@ -611,6 +611,7 @@ private struct AddConstantRow: View {
 
 // The gear at the foot of the panel.
 struct SettingsButton: View {
+    static let height: CGFloat = 27
     static var open: () -> Void = {}
 
     var body: some View {
@@ -620,7 +621,7 @@ struct SettingsButton: View {
         }
         .foregroundStyle(.secondary)
         .padding(.horizontal, 10)
-        .padding(.vertical, 6)
+        .frame(height: SettingsButton.height)
         .contentShape(Rectangle())
         .overlay(ClickTarget { SettingsButton.open() })
     }

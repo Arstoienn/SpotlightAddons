@@ -32,27 +32,27 @@ struct AstronomyMethod: Decodable {
         if name == "escape_velocity" || name == "surface_gravity" {
             return Completion.Function(name: name, forms: [[Completion.Parameter(name:"body",kind:"body")],
                 [Completion.Parameter(name:"M",kind:"mass"),Completion.Parameter(name:"r",kind:"radius")]],
-                summary:category + " · " + description,aliases:aliases)
+                summary:description,aliases:aliases)
         }
         if name == "absolute_magnitude" {
             return Completion.Function(name:name,forms:[[Completion.Parameter(name:"body",kind:"seen")],
                 [Completion.Parameter(name:"apparent_mag",kind:"apparent"),Completion.Parameter(name:"distance",kind:"distance")],
-                parameters.map(\.completion)],summary:category + " · " + description,aliases:aliases)
+                parameters.map(\.completion)],summary:description,aliases:aliases)
         }
         if name == "luminosity" {
             return Completion.Function(name:name,forms:[[Completion.Parameter(name:"body",kind:"star")],
                 [Completion.Parameter(name:"radius",kind:"radius"),Completion.Parameter(name:"temperature",kind:"temperature")]],
-                summary:category + " · " + description,aliases:aliases)
+                summary:description,aliases:aliases)
         }
         if name == "orbital_period" {
             return Completion.Function(name:name,forms:[[Completion.Parameter(name:"body",kind:"satellite")],
                 [Completion.Parameter(name:"a",kind:"orbit"),Completion.Parameter(name:"M",kind:"central")]],
-                summary:category + " · " + description,aliases:aliases)
+                summary:description,aliases:aliases)
         }
         let required = parameters.filter(\.required).map(\.completion)
         let all = parameters.map(\.completion)
         return Completion.Function(name: name, forms: required == all ? [required] : [required, all],
-                                   summary: category + " · " + description, aliases: aliases)
+                                   summary: description, aliases: aliases)
     }
 }
 
@@ -289,7 +289,11 @@ final class AstronomyEngine: @unchecked Sendable {
         else if JSONSerialization.isValidJSONObject(result), let json = try? JSONSerialization.data(withJSONObject: result, options: [.prettyPrinted,.sortedKeys]), let s = String(data: json, encoding: .utf8) { copy = s }
         else { copy = summary }
         d.whole = copy
-        return Astronomy(solution: Solution(exact: summary, approx: AstronomyWorkingText.name(name) + " · " + AstronomyWorkingText.sentence(model)),
+        // The model it rests on is on the panel's page for it, and is no line for the card.
+        let dimensions: [String: Dimension] = ["m": .length, "m/s": .speed, "m / s": .speed, "s": .time, "kg": .mass, "W": .power]
+        let easier = value.flatMap { v in dimensions[raw["unit"] as? String ?? ""].flatMap { Format.alternative(v, $0) } }
+        let under = raw["caption"] as? String ?? easier.map { "≈ \(Format.number($0.0)) \($0.1)" }
+        return Astronomy(solution: Solution(exact: raw["headline"] as? String ?? summary, approx: under),
                          details: d, copy: copy, value: value)
     }
 }

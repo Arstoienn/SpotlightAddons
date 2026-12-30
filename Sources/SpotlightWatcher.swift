@@ -22,7 +22,10 @@ final class SpotlightWatcher {
     private static let siri = "com.apple.campo"
     private static let hosts = ["com.apple.Spotlight", siri]
     private static func host() -> NSRunningApplication? {
-        hosts.lazy.compactMap { NSRunningApplication.runningApplications(withBundleIdentifier: $0).first }.first
+        // Asked once of each: a lazy search asks again for what it has found, and Spotlight can be gone from the list
+        // in between, which ended the app.
+        for id in hosts { if let app = NSRunningApplication.runningApplications(withBundleIdentifier: id).first { return app } }
+        return nil
     }
     private static var followed: pid_t = 0   // the process whose windows are Spotlight's, 0 for none
     private var inSiri = false   // whether the one followed is the Siri app
@@ -112,6 +115,13 @@ final class SpotlightWatcher {
         if inSiri { return !hasBackButton() }
         guard let field, let placeholder = string(field, kAXPlaceholderValueAttribute), !placeholder.isEmpty else { return true }
         return placeholder.localizedCaseInsensitiveContains("Spotlight")
+    }
+
+    // The bottom edge of the lowest part of the panel, the field's row and the results under it.
+    private func lowest() -> CGFloat? {
+        guard let field, let holder = element(field, kAXParentAttribute), let panel = element(holder, kAXParentAttribute),
+              let parts = value(panel, kAXChildrenAttribute) as? [AXUIElement] else { return nil }
+        return parts.prefix(12).map { frame($0).maxY }.max()
     }
 
     private func hasBackButton() -> Bool {
@@ -210,6 +220,9 @@ final class SpotlightWatcher {
         } else {
             guard let inset, rect.contains(field) else { return nil }
             rect = CGRect(x: (field.minX - inset.left).rounded(), y: (field.minY - inset.top).rounded(), width: inset.width, height: 2 * inset.top + field.height)
+            // Its results say where they are going to be as soon as they are there, a second before the window
+            // is the panel again: down to the lowest of them.
+            if let bottom = lowest(), bottom > rect.maxY, bottom < window.bounds.maxY { rect.size.height = (bottom - rect.minY).rounded() }
         }
         return (rect, field, Placement(window: window.id, width: rect.width, rect: rect, settled: settled))
     }

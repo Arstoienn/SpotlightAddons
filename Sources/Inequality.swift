@@ -9,6 +9,8 @@ struct Inequality {
     var name: String
     var p: Poly?              // left − right, where that is a polynomial
     var roots: [Double]       // distinct, in order
+    var quotient: (top: Poly, bottom: Poly)? = nil   // left − right as one fraction, with x below its line
+    private var poles: [Double] { quotient.map { q in roots.filter { r in abs(q.bottom.reversed().reduce(0) { $0 * r + $1 }) <= 1e-7 * max(1, q.bottom.map(abs).max() ?? 1) } } ?? [] }
 
     private enum Piece { case region(Int), root(Int) }
 
@@ -26,12 +28,17 @@ struct Inequality {
         // x > 3 is already its own answer.
         if !forSet, found.relation != .notEqual, case .unknown = left, case .num = right { return nil }
         var candidates: [Double]
-        var p: Poly?
+        var p: Poly?, quotient: (top: Poly, bottom: Poly)?
         if let a = poly(left), let b = poly(right) {
             let q = trim(sub(a, b))
             guard q.count <= 9, q.allSatisfy(\.isFinite) else { return nil }
             p = q
             candidates = q.count >= 2 ? realRoots(q).sorted() : []
+        } else if let l = RationalEquation.fractionOf(left), let r = RationalEquation.fractionOf(right), case let d = l + r.negated,
+                  case let (top, bottom) = (trim(d.top), trim(d.bottom)), top.count <= 7, bottom.count >= 2, bottom.count <= 7, (top + bottom).allSatisfy(\.isFinite) {
+            // (x − 5)/(x + 5) < 0: it may change sign where the top is zero and where the bottom is.
+            quotient = (top, bottom)
+            candidates = ((top.count >= 2 ? realRoots(top) : []) + realRoots(bottom)).sorted()
         } else {
             // Not a polynomial: only what is defined all along the line, abs and exp and the like,
             // where the signs between the roots can be tried without meeting a gap.
@@ -44,7 +51,7 @@ struct Inequality {
             if let last = distinct.last, abs(root - last) <= 1e-9 * max(1, abs(root)) { continue }
             distinct.append(root)
         }
-        return Inequality(left: left, right: right, relation: found.relation, name: name, p: p, roots: distinct)
+        return Inequality(left: left, right: right, relation: found.relation, name: name, p: p, roots: distinct, quotient: quotient)
     }
 
     // Whether the expression has a value for every real number.
@@ -91,7 +98,7 @@ struct Inequality {
         var out: [(Piece, Bool)] = []
         for i in points.indices {
             out.append((.region(i), satisfied(by: value(at: points[i]))))
-            if i < roots.count { out.append((.root(i), satisfied(by: 0))) }
+            if i < roots.count { out.append((.root(i), !poles.contains(roots[i]) && satisfied(by: 0))) }
         }
         return out.map { (piece: $0.0, holds: $0.1) }
     }
@@ -101,6 +108,7 @@ struct Inequality {
     private func label(_ i: Int, exactly: Bool) -> String {
         let x = roots[i]
         guard exactly else { return decimal(x) }
+        if quotient != nil, let (top, bottom) = rational(x) { return fraction(top, bottom) }
         if let (top, bottom) = rational(x), abs(value(at: x)) <= 1e-9 * max(1, p?.map(abs).max() ?? abs(left.eval(x)) + abs(right.eval(x))) { return fraction(top, bottom) }
         if let p, p.count == 3, let c = integerCoefficients(p), c[1] * c[1] - 4 * c[2] * c[0] > 0 {
             let (a, b, cc) = (c[2], c[1], c[0])
@@ -161,7 +169,16 @@ struct Inequality {
             return d
         }
         if let p { d.steps.append(Step(label: "Moving every term to one side", math: row(polyMath(p, name), t(" \(sign) 0")))) }
-        if p.map({ $0.count >= 2 }) ?? true {
+        if let q = quotient {
+            func at(_ xs: [Double]) -> String { xs.map { x in "\(name) = \(label(roots.firstIndex(of: x)!, exactly: true))" }.joined(separator: ", ") }
+            let zeros = roots.filter { !poles.contains($0) }
+            if let (a, b) = AlgebraicFraction.whole(q.top, q.bottom), let top = AlgebraicFraction.factored(a), let bottom = AlgebraicFraction.factored(b),
+               case let line = row(Math.fraction(top.math(name), bottom.math(name)), t(" \(sign) 0")), line.plain != d.equation.plain {
+                d.steps.append(Step(label: "Writing as one fraction", math: line, note: "Both sides are not multiplied by the denominator, which may be negative."))
+            }
+            d.steps.append(Step(label: "Finding where the numerator is zero", math: t(zeros.isEmpty ? "No real root" : at(zeros))))
+            d.steps.append(Step(label: "Finding where the denominator is zero", math: t(at(poles)), note: "The expression has no value there, and may change sign on either side."))
+        } else if p.map({ $0.count >= 2 }) ?? true {
             d.steps.append(Step(label: "Finding where the expression is zero",
                                 math: roots.isEmpty ? nil : t(roots.indices.map { "\(name) = \(label($0, exactly: true))" }.joined(separator: ", ")),
                                 note: roots.isEmpty ? "The expression has no real root, and so keeps one sign throughout." : nil))

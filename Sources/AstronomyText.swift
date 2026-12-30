@@ -61,9 +61,22 @@ enum AstronomyWorkingText {
         return .row([.text(title + " "), .group(.text(arguments.joined(separator: ", ")))])
     }
 
+    // "2026-12-29T12:00:00" as 29 December 2026, 12:00 UTC; "2026-12-29" as 29 December 2026.
+    private static func time(_ a: String) -> String? {
+        let text = a.trimmingCharacters(in: CharacterSet(charactersIn: "\"' "))
+        guard text.range(of: "^[0-9]{4}-[0-9]{2}-[0-9]{2}(T[0-9]{2}:[0-9]{2}(:[0-9]{2})?)?$", options: .regularExpression) != nil else { return nil }
+        let read = DateFormatter(), written = DateFormatter()
+        for f in [read, written] { f.locale = Locale(identifier: "en_GB"); f.timeZone = TimeZone(identifier: "UTC") }
+        read.dateFormat = text.count == 10 ? "yyyy-MM-dd" : text.count == 16 ? "yyyy-MM-dd'T'HH:mm" : "yyyy-MM-dd'T'HH:mm:ss"
+        written.dateFormat = text.count == 10 ? "d MMMM yyyy" : "d MMMM yyyy, HH:mm 'UTC'"
+        return read.date(from: text).map(written.string)
+    }
+
     // One argument as it reads: a body by its name, units in their signs, numbers as printed.
     private static func argument(_ a: String) -> String {
         if let body = body(a) { return body }
+        if let place = AstronomyEngine.places.first(where: { $0.id == a.lowercased().replacingOccurrences(of: " ", with: "_") || $0.keys.contains(a) }) { return place.name }
+        if let time = time(a) { return time }
         if let eq = a.firstIndex(of: "="), !a.hasPrefix("{"), a[..<eq].allSatisfy({ $0.isLetter || $0 == "_" }) {
             return name(String(a[..<eq])).lowercased() + " = " + argument(String(a[a.index(after: eq)...]).trimmingCharacters(in: .whitespaces))
         }

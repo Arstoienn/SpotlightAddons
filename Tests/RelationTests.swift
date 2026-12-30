@@ -14,7 +14,7 @@ func relationTests() {
     expect("x^2/4+y^2=1", "Ellipse centred at (0, 0), with semi-axes 2 and 1", "x-intercepts −2, 2; y-intercepts −1, 1")
     expect("y^2=x", "Parabola with vertex (0, 0), opening to the right", "x-intercept 0; y-intercept 0")
     expect("x^2-y^2=1", "Hyperbola centred at (0, 0)", "x-intercepts −1, 1")
-    expect("y=x^3-3x", "Curve with a maximum at (−1, 2) and a minimum at (1, −2)", "x-intercepts −√3, 0, √3; y-intercept 0")
+    expect("y=x^3-3x", "Maximum (−1, 2), minimum (1, −2)", "x-intercepts −√3, 0, √3; y-intercept 0")
     expect("y=sin x", "Curve through (0, 0)", "x-intercepts 0, π, 2π; y-intercept 0")
     expect("y=e^x", "Curve through (0, 1)", "y-intercept 1")
     expect("y=1/x", "Curve not meeting the y-axis", nil)

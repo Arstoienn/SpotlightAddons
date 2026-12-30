@@ -189,6 +189,9 @@ indirect enum Math: Equatable {
 }
 
 func t(_ s: String) -> Math { .text(s) }
+extension Math {
+    static func lastPart(_ m: Math) -> Math? { if case .row(let parts) = m { parts.last.flatMap(lastPart) } else { m } }
+}
 func row(_ parts: Math...) -> Math { .row(parts) }
 func squared(_ base: String) -> Math { .power(.text(base), .text("2")) }
 

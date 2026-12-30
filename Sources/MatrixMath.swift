@@ -567,6 +567,10 @@ struct MatrixValue {
 
     var solution: Solution {
         if case .scalar(let x) = value {
+            // A length is the root of a whole number, and a spread of a fraction: √42 and 2√62/3.
+            if Options.exact, let (name, _) = call(), ["norm", "magnitude", "stdev", "stdevp"].contains(name), let (p, q) = rational(x * x), q < 100_000,
+               abs(Double(p) / Double(q) - x * x) <= 1e-11 * max(1, x * x), let r = Rational(p, q),
+               let line = ExactWorking.answer(.call("sqrt", Surd(r).expression), x) { return line }
             let line = Evaluation(name: nil, expr: .num(x)).solution
             return line ?? Solution(exact: text, approx: nil)
         }

@@ -17,7 +17,7 @@ struct Algebra {
     private static func plain(_ s: String) -> String { s.replacingOccurrences(of: "−", with: "-") }
 
     static func parse(_ input: String) -> Algebra? {
-        let (order, typed) = orderOfDerivative(input.trimmingCharacters(in: .whitespaces))
+        let (order, typed) = orderOfDerivative(input.trimmingCharacters(in: .whitespaces).replacingOccurrences(of: "^(?:(?:find|what is|work out|calculate|evaluate)\\s+)?(?:the\\s+)?(?=(?:second |third |fourth |2nd |3rd |4th )?(?:derivative|integral|antiderivative|limit)\\b)", with: "", options: [.regularExpression, .caseInsensitive]))
         guard let (kind, arguments, variable) = read(typed),
               let first = arguments.first, !first.isEmpty else { return nil }
         var rest = Array(arguments.dropFirst())
@@ -101,7 +101,8 @@ struct Algebra {
         for (name, kind) in names where lower.hasPrefix(name) {
             let after = s[s.index(s.startIndex, offsetBy: name.count)...]
             guard let first = after.first, first == "(" || first == " " else { continue }
-            let rest = after.trimmingCharacters(in: .whitespaces)
+            // integral of x² + 1, the derivative of sin x: said in words.
+            let rest = after.trimmingCharacters(in: .whitespaces).replacingOccurrences(of: "^of(\\s+|(?=\\())", with: "", options: [.regularExpression, .caseInsensitive])
             if rest.hasPrefix("("), closes(rest) {
                 return (kind, split(String(rest.dropFirst().dropLast())), nil)
             }
@@ -437,9 +438,9 @@ struct Algebra {
         if let point, let at = try? Parser.constant(point), !at.hasUnknown {
             let x = at.eval(0), v = result.eval(x)
             guard v.isFinite else { return nil }
-            let evaluation = Evaluation(name: nil, expr: .num(v))
-            let line = evaluation.solution
-            steps.append(Step(label: "Substituting \(name) = \(decimal(x))", math: row(typeset(result.substitutingUnknown(at), name), t(" \(isExact(v) ? "=" : "≈") \(decimal(v))"))))
+            let placed = result.substitutingUnknown(at), line = ExactWorking.answer(placed, v)
+            steps.append(Step(label: "Substituting \(name) = \(typeset(at, "").plain)", math: row(typeset(placed, name), t(Surd(placed) != nil ? "" : " \(isExact(v) ? "=" : "≈") \(decimal(v))"))))
+            if let (more, _) = ExactWorking.steps(placed) { steps += more }
             d.steps = steps
             d.solutions = line.map(answerLines) ?? [t("= \(decimal(v))")]
             return Algebra(solution: line ?? Solution(exact: "= \(decimal(v))", approx: nil), details: d, copyText: String(format: "%.12g", v), values: [v])
@@ -644,7 +645,7 @@ struct Algebra {
             // The simplest fraction within what the sampling can tell apart.
             for q in 1...20 {
                 let p = (settled * Double(q)).rounded()
-                if abs(p / Double(q) - settled) <= max(2e-5, 3 * spread) * max(1, abs(settled)) { settled = p / Double(q); break }
+                if abs(p / Double(q) - settled) <= max(1e-6, 3 * spread) * (abs(settled) > 20 ? 1 : max(1, abs(settled))) { settled = p / Double(q); break }
             }
             values.append(settled)
             describe.append(decimal(settled))
@@ -661,6 +662,14 @@ struct Algebra {
                                 note: oneSided ? nil : "The function has no value on the \(named.first ?? "other") side."))
         } else {
             d.steps.append(Step(label: "Letting \(name) grow without bound", math: t("→ \(describe[0])")))
+        }
+        // Found by rule, where one reaches it, and agrees with what the function is seen to do.
+        if values.allSatisfy(\.isFinite), let v = values.first, values.allSatisfy({ abs($0 - v) <= 1e-6 * max(1, abs(v)) }),
+           let (more, e) = ruledLimit(f, name, infinite ? (negative ? -.infinity : .infinity) : ((try? Parser.constant(target))?.eval(0) ?? .nan), infinite ? nil : try? Parser.constant(target), 0),
+           abs(e.eval(0) - v) <= 1e-3 * max(1, abs(v)), let line = ExactWorking.answer(e, e.eval(0)) {
+            d.steps = more
+            d.solutions = answerLines(line)
+            return Algebra(solution: line, details: d, copyText: String(format: "%.12g", e.eval(0)), values: [e.eval(0)])
         }
         let agree = values.count == 1 || values[0] == values[1] || (values[0].isFinite && values[1].isFinite && abs(values[0] - values[1]) <= 1e-6 * max(1, abs(values[0])))
         guard agree else {
@@ -680,10 +689,122 @@ struct Algebra {
         return Algebra(solution: line, details: d, copyText: String(format: "%.12g", v), values: [v])
     }
 
+    // By substitution, by L'Hôpital's rule for 0/0 and ∞/∞, by the leading terms of a fraction of polynomials at
+    // infinity, and a power as e to a limit of its own.
+    private static func ruledLimit(_ f: Expr, _ n: String, _ a: Double, _ at: Expr?, _ depth: Int) -> ([Step], Expr)? {
+        guard depth < 5 else { return nil }
+        let goes = "\(n) → \(a.isInfinite ? (a < 0 ? "−∞" : "∞") : at.map { typeset($0, "").plain } ?? "")"
+        func lim(_ e: Expr) -> Math { row(t("lim \(goes) "), termMath(e, n)) }
+        let near: [Double] = a.isInfinite ? [1e6, 3e7].map { a < 0 ? -$0 : $0 } : [a + 1e-6, a - 1e-6]
+        if let at {
+            let placed = f.substitutingUnknown(at), v = placed.eval(0)
+            if v.isFinite, near.contains(where: { let y = f.eval($0); return y.isFinite && abs(y - v) < 1e-3 * max(1, abs(v)) }) {
+                let s = Strategy.simplest(placed)
+                return ([Step(label: "Substituting \(n) = \(typeset(at, "").plain)", math: row(typeset(placed, ""), t(typeset(s, "").plain == typeset(placed, "").plain ? "" : " = "), typeset(s, "").plain == typeset(placed, "").plain ? t("") : typeset(s, "")))], s)
+            }
+        }
+        if case .op("^", let base, let k) = f, base.hasUnknown, k.hasUnknown {
+            // f^g is e^(g ln f).
+            let inner = Expr.op("*", k, .call("ln", base))
+            let seen: [Double] = (a.isInfinite ? [1e4, 1e5, 1e6] : [a + 1e-4, a + 1e-5, a + 1e-6]).map { inner.eval($0) }
+            guard seen.allSatisfy(\.isFinite), let q = (1...12).lazy.compactMap({ q -> Expr? in let p = (seen[2] * Double(q)).rounded(); return abs(p / Double(q) - seen[2]) < 2e-4 ? (q == 1 ? .num(p) : .op("/", .num(p), .num(Double(q)))) : nil }).first,
+                  abs(q.eval(0) - seen[1]) < 2e-2, abs(q.eval(0) - seen[2]) < abs(q.eval(0) - seen[0]) || seen[0] == seen[2] else { return nil }
+            let e = Strategy.simplest(.op("^", .num(M_E), q))
+            return ([Step(label: "Writing as a power of e", math: row(lim(f), t(" = "), lim(.op("^", .num(M_E), inner))), note: "aᵇ = e^(b ln a)."),
+                     Step(label: "Finding the limit of the exponent", math: row(lim(inner), t(" = "), typeset(q, "")), note: "ln(1 + u)/u → 1 as u → 0."),
+                     Step(label: "Hence", math: row(t("= "), typeset(.op("^", .num(M_E), q), "")))], e)
+        }
+        guard case .op("/", let p, let q) = f, q.hasUnknown else { return nil }
+        if a.isInfinite, let x = poly(p).map(trim), let y = poly(q).map(trim), !x.isEmpty, y.count >= 2 {
+            let k = y.count - 1, power = k == 1 ? n : n + superscript(k)
+            func divided(_ c: Poly) -> Math {
+                let terms = c.enumerated().reversed().filter { $0.element != 0 }.map { i, v -> (Bool, Math) in
+                    let m = i - k, size = decimal(abs(v))
+                    return (v < 0, m == 0 ? t(size) : m > 0 ? t((abs(v) == 1 ? "" : size) + n + (m == 1 ? "" : superscript(m))) : .fraction(t(size), t(n + (m == -1 ? "" : superscript(-m)))))
+                }
+                return .row(terms.enumerated().flatMap { i, x in [t(i == 0 ? (x.0 ? "−" : "") : (x.0 ? " − " : " + ")), x.1] })
+            }
+            guard x.count <= y.count, let top = Rational(decimal: x.count == y.count ? x.last! : 0), let low = Rational(decimal: y.last!), let r = top / low else { return nil }
+            return ([Step(label: "Dividing the numerator and the denominator by \(power)", math: row(t("lim \(goes) "), .fraction(divided(x), divided(y)))),
+                     Step(label: "Letting \(n) \(a < 0 ? "fall" : "grow") without bound", math: row(t("= "), typeset(Surd(r).expression, "")), note: "Each term with \(n) still in its denominator goes to 0.")], Surd(r).expression)
+        }
+        // 0/0 or ∞/∞.
+        let (u, v) = (near.map { p.eval($0) }, near.map { q.eval($0) })
+        guard (u + v).allSatisfy({ !$0.isNaN }) else {
+            guard let one = near.first(where: { p.eval($0).isFinite && q.eval($0).isFinite }), abs(p.eval(one)) < 1e-3 || abs(p.eval(one)) > 10 else { return nil }
+            return nil
+        }
+        let zero = u.allSatisfy { abs($0) < 1e-3 } && v.allSatisfy { abs($0) < 1e-3 }, large = u.allSatisfy { abs($0) > 10 } && v.allSatisfy { abs($0) > 10 }
+        guard zero || (large && a.isInfinite), let dp = differentiated(p).map(cleaned), let dq = differentiated(q).map(cleaned) else { return nil }
+        let next: Expr = { if case .num(1) = dq { return dp }; return cleaned(.op("/", dp, dq)) }()
+        let step = Step(label: "Applying L'Hôpital's rule", math: row(t("= "), lim(next)), note: "The numerator and the denominator both go to \(zero ? "0" : "infinity"), so each is differentiated.")
+        if a.isInfinite, let far = Optional(next.eval(1e9 * (a < 0 ? -1 : 1))), abs(far) < 1e-6, abs(next.eval(1e12 * (a < 0 ? -1 : 1))) < 1e-9 {
+            return ([step, Step(label: "Hence", math: t("= 0"))], .num(0))
+        }
+        guard let (more, e) = ruledLimit(next, n, a, at, depth + 1) else { return nil }
+        return ([step] + more, e)
+    }
+
     // MARK: Integrating
 
+    // To infinity, one way or both: the limit of F(b) − F(a) as the end goes there.
+    private static func improper(_ expr: Expr, _ name: String, _ limits: [String], _ F: Expr?, _ working: (Expr) -> [Step]) -> Algebra? {
+        func end(_ s: String) -> Double? {
+            let plain = s.replacingOccurrences(of: " ", with: "").replacingOccurrences(of: "−", with: "-").lowercased()
+            let sign: Double = plain.hasPrefix("-") ? -1 : 1, word = plain.trimmingCharacters(in: CharacterSet(charactersIn: "+-"))
+            return ["inf", "infinity", "infty", "∞", "oo"].contains(word) ? sign * .infinity : nil
+        }
+        guard end(limits[0]) != nil || end(limits[1]) != nil else { return nil }
+        let ends = limits.map { s in end(s).map { ($0, Expr?.none) } ?? (try? Parser.constant(s)).map { ($0.eval(0), Optional($0)) } }
+        guard let (a, ea) = ends[0], let (b, eb) = ends[1], !a.isNaN, !b.isNaN, a < b else { return nil }
+        func shown(_ v: Double, _ e: Expr?) -> Math { e.map { typeset($0, "") } ?? t(v > 0 ? "∞" : "−∞") }
+        let sign = Math.bigOperator("∫", lower: shown(a, ea), upper: shown(b, eb)), whole = row(sign, termMath(expr, name), t(" d\(name)"))
+        var d = Details(name: name, equation: whole, steps: F.map(working) ?? [], solutions: [], note: nil, f: { expr.eval($0) }, roots: [])
+        // Unbounded somewhere on the way as well, 1/x² from 0, or nothing known to integrate it by.
+        guard let F, poles({ expr.eval($0) }, max(a, -1e3), min(b, 1e3)).isEmpty else { return nil }
+        // Where F goes at each end: seen to settle, and the value it settles to.
+        func settles(_ v: Double, _ e: Expr?) -> (Double, Surd?)? {
+            guard v.isInfinite else { let y = F.eval(v); return y.isFinite ? (y, e.flatMap { Surd(F.substitutingUnknown($0)) }) : nil }
+            let ys = [1e2, 1e3, 1e5, 1e7, 1e9].map { F.eval(v > 0 ? $0 : -$0) }
+            guard let y = ys.last, ys.allSatisfy(\.isFinite) || ys.suffix(2).allSatisfy(\.isFinite), abs(ys[4] - ys[3]) <= 1e-6 * max(1, abs(y)) else {
+                // e⁻ˣ x⁵ is 0 · ∞ so far out, and nothing long before.
+                let near = [60.0, 200, 600].map { F.eval(v > 0 ? $0 : -$0) }
+                guard near.allSatisfy(\.isFinite), abs(near[2] - near[1]) <= 1e-9 * max(1, abs(near[2])) else { return nil }
+                return (near[2], named(near[2]))
+            }
+            return (y, named(y))
+        }
+        // 0, a fraction, or a fraction of π.
+        func named(_ y: Double) -> Surd? {
+            if abs(y) < 1e-6 { return Surd(0) }
+            for (unit, value) in [(Surd(1), 1.0), (Surd.pi, Double.pi), (Surd(.op("*", .num(.pi), .call("sqrt", .num(3)))) ?? .pi, Double.pi * 3.0.squareRoot()), (Surd(.op("*", .num(.pi), .call("sqrt", .num(2)))) ?? .pi, Double.pi * 2.0.squareRoot())] {
+                for q in 1...24 { let p = (y / value * Double(q)).rounded(); if p != 0, abs(p) < 1000, abs(p / Double(q) * value - y) < 2e-8 * max(1, abs(y)), let r = Rational(Int(p), q) { return Surd(r) * unit } }
+            }
+            return nil
+        }
+        d.steps.append(Step(label: "Writing as a limit", math: row(whole, t(b.isInfinite ? " = lim b → ∞ " : " = lim a → −∞ "), .group(t(b.isInfinite && a.isInfinite ? "F(b) − F(a)" : b.isInfinite ? "F(b) − F(\(shown(a, ea).plain))" : "F(\(shown(b, eb).plain)) − F(a)")))))
+        guard let high = settles(b, eb), let low = settles(a, ea) else {
+            let line = Solution(exact: "Does not converge", approx: "The antiderivative has no finite limit as \(name) grows without bound.")
+            d.steps.append(Step(label: "Letting \(name) grow without bound", math: nil, note: line.approx!))
+            d.solutions = [t(line.exact)]
+            return Algebra(solution: line, details: d, copyText: line.exact, values: [])
+        }
+        let value = high.0 - low.0
+        func each(_ s: Surd?, _ v: Double) -> Math { s.map { typeset($0.expression, "") } ?? t(decimal(v)) }
+        d.steps.append(Step(label: "Finding the value at each end", math: row(t("= "), .group(each(high.1, high.0)), t(" − "), .group(each(low.1, low.0))), note: b.isInfinite ? "F(b) → \(each(high.1, high.0).plain) as b → ∞." : "F(a) → \(each(low.1, low.0).plain) as a → −∞."))
+        let exact = high.1.flatMap { h in low.1.flatMap { h - $0 } }.map(\.expression), tidy = exact.map { $0.eval(0) } ?? value
+        guard abs(tidy - value) < 1e-5 * max(1, abs(value)), let line = ExactWorking.answer(exact ?? .num(value), tidy) else { return nil }
+        d.steps.append(Step(label: "Hence", math: t(line.exact)))
+        d.solutions = answerLines(line)
+        return Algebra(solution: line, details: d, copyText: String(format: "%.12g", tidy), values: [tidy])
+    }
+
     private static func integral(_ expr: Expr, _ name: String, limits: [String]) -> Algebra? {
-        let antiderivative = integrated(expr).map(cleaned)
+        // By the rules (Integrator.swift), and otherwise by the forms known here.
+        let ruled = poly(expr) == nil ? Integrator.solve(expr, name) : nil
+        let antiderivative = ruled?.F ?? integrated(expr).map(cleaned)
+        func working(_ F: Expr) -> [Step] { ruled?.steps ?? Working.integral(expr, primitive: F, name: name) }
+        if limits.count == 2, let improper = improper(expr, name, limits, antiderivative, working) { return improper }
         if limits.count == 2 {
             guard let lo = (try? Parser.constant(limits[0]))?.eval(0), let hi = (try? Parser.constant(limits[1]))?.eval(0), lo.isFinite, hi.isFinite else { return nil }
             let original = typeset(expr, name)
@@ -703,7 +824,7 @@ struct Algebra {
                 let primitive: (Double, Double) -> (Double) -> Double
                 let what: String
                 if let F = antiderivative {
-                    d.steps += Working.integral(expr, primitive: F, name: name)
+                    d.steps += working(F)
                     primitive = { _, _ in { F.eval($0) } }
                     what = "F(\(name))"
                 } else {
@@ -734,7 +855,7 @@ struct Algebra {
                     return refused("Too much to work out", "The integrand changes too often over the interval to be integrated numerically here; it would need more than \(Algebra.mostPanels) pieces.")
                 }
                 if let F = antiderivative {
-                    d.steps += Working.integral(expr, primitive: F, name: name)
+                    d.steps += working(F)
                     d.steps.append(Step(label: "Fundamental theorem of calculus", math: row(sign, termMath(expr, name), t(" d\(name) = F(b) − F(a)")),
                                         note: "Evaluate the antiderivative at the upper limit, then subtract its value at the lower limit."))
                     d.steps.append(Step(label: "Substituting the integration limits", math: row(t("F(\(limit(limits[1], hi).plain)) − F(\(limit(limits[0], lo).plain)) = "),
@@ -747,8 +868,21 @@ struct Algebra {
                 d.steps.append(Step(label: "Integrating numerically", math: nil,
                                     note: "No antiderivative in closed form is known to the calculator; the integral is found by adaptive Gauss–Kronrod quadrature."))
             }
-            let evaluation = Evaluation(name: nil, expr: .num(value))
-            guard let line = evaluation.solution else { return nil }
+            // F(b) − F(a) exactly, where it can be: 2√3 − 2/3.
+            var exactly: Expr?
+            if Options.exact, unbounded.isEmpty, let F = antiderivative, let a = try? Parser.constant(limits[0]), let b = try? Parser.constant(limits[1]),
+               let high = Surd(F.substitutingUnknown(b)), let low = Surd(F.substitutingUnknown(a)), let whole = high - low, whole.isReal, whole.isPresentable,
+               abs(whole.value.re - value) <= 1e-9 * max(1, abs(value)) {
+                exactly = whole.expression
+                d.steps.append(Step(label: "Writing in the exact values", math: row(t("F(b) − F(a) = "), .group(typeset(high.expression, "")), t(" − "), .group(typeset(low.expression, "")))))
+            }
+            var evaluation = Evaluation(name: nil, expr: exactly ?? .num(value))
+            if let e = exactly, Surd(e)?.rational != nil { evaluation = Evaluation(name: nil, expr: .num(value)) }
+            guard var line = evaluation.solution else { return nil }
+            if let e = exactly, Surd(e)?.rational == nil {
+                let shown = "= " + typeset(e, "").plain
+                line = Options.decimalFirst ? Solution(exact: "≈ \(decimal(value))", approx: shown) : Solution(exact: shown, approx: "≈ \(decimal(value))")
+            }
             d.steps.append(Step(label: "Hence", math: t(line.exact)))
             d.solutions = answerLines(line)
             return Algebra(solution: line, details: d, copyText: String(format: "%.12g", value), values: [value])
@@ -757,7 +891,7 @@ struct Algebra {
         let shown = typeset(F, name)
         let result = row(shown, t(" + C"))
         var d = Details(name: name, equation: row(t("∫ "), termMath(expr, name), t(" d\(name)")),
-                        steps: Working.integral(expr, primitive: F, name: name) + [Step(label: "Adding the constant of integration", math: result,
+                        steps: working(F) + [Step(label: "Adding the constant of integration", math: result,
                             note: "The derivative of any constant is zero, so every antiderivative differs by a constant C on the interval considered.")], solutions: [result], note: nil, f: { expr.eval($0) }, roots: [])
         d.graph = nil
         return Algebra(solution: Solution(exact: result.plain, approx: "The integral with respect to \(name), up to a constant C"), details: d, copyText: plain(result.plain), values: [])

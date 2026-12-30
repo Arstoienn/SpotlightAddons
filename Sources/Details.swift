@@ -20,6 +20,9 @@ struct Details {
     var graph: Graph? = nil      // none for a value worked out, which has nothing to plot
     var whole: String? = nil     // what copying any line of the solutions gives, where they are one value over several lines
     var title: String? = nil     // the heading of the solutions where they are not solutions: a curve's Features
+    var bishop: (picture: String, fingerprint: String)? = nil    // a digest as ssh-keygen draws one, and the line above it
+    var draft: CommandDraft? = nil          // the command its options are switched on into
+    var sheets: [Sheet] = []                // rows of words and commands: a package's, and how it is used
     var truthTable: TruthTable? = nil       // a logic circuit's every row
     var circuit: CircuitLayout? = nil       // and its gates, drawn
     var probe: CircuitProbe? = nil          // the row they are both looking at
@@ -56,6 +59,7 @@ struct Details {
 // Lines and curves in the plane, and the points where they cross. One equation is drawn as its
 // two sides, y = left and y = right; a system as one line per equation.
 struct Graph {
+    let id = UUID()       // told from another by it: a curve is a function, and two of those are not compared
     struct Curve {
         enum Shape {
             case function((Double) -> Double)   // y as a function of x
@@ -65,6 +69,7 @@ struct Graph {
         }
         var shape: Shape
         var label: Math
+        var asymptote = false               // drawn fainter, as what the curve nears and not a curve asked for
     }
     var xName: String
     var yName: String
@@ -125,9 +130,13 @@ extension Solver {
             d = counting.details(written, f: f)
             // Whole numbers tried one by one have no curve between them to draw.
             if counting.tried != nil { return d }
+        } else if constants.isEmpty, let solved = strategic(worked) {
+            d = Details(name: n, equation: written, steps: solved.steps, solutions: solved.lines(n), note: solved.note, f: f, roots: solved.roots.map { $0.eval(0) })
         } else if let l = poly(worked.left), let r = poly(worked.right) {
             d = polynomialDetails(trim(sub(l, r)), n, written, f, exact: constants.isEmpty && Options.exact, original: constants.isEmpty ? worked : nil)
             if constants.isEmpty, let steps = Working.linear(worked) { d.steps = steps }
+            // (x + 1)² = 9, with x in it once: worked from the outside in, a root taken of each side.
+            if constants.isEmpty, let steps = Strategy.once(worked) { d.steps = steps }
         } else if let rational = RationalEquation.parse(worked), rational.solution != nil {
             d = rational.details(written, f: f)
         } else {
@@ -199,6 +208,12 @@ func evaluationDetails(_ ev: Evaluation) -> Details {
         return d
     }
 
+    if let steps = listSteps(ev.expr, lead: lead) ?? geometricSteps(ev.expr, lead: lead) ?? ExactWorking.takenOut(ev.expr)?.steps {
+        d.steps = steps
+        d.solutions = evaluationSolutions(ev)
+        return d
+    }
+
     var e = ev.expr
     // A physical constant is first written in as its value.
     let constants = e.constants
@@ -208,6 +223,14 @@ func evaluationDetails(_ ev: Evaluation) -> Details {
     }
     if let steps = choiceSteps(e, lead: lead, solution: ev.solution) {
         d.steps += steps
+        d.solutions = evaluationSolutions(ev)
+        return d
+    }
+    // Whatever has a root, a sine or π in it and an exact value: worked to it a round at a time (ExactWorking.swift).
+    if ev.surd != nil || (constants.isEmpty && Options.exact && ExactWorking.applies(e)), !ev.isLost, let (steps, value) = ExactWorking.steps(e, lead: lead), value.isReal {
+        d.steps += steps
+        // √2 and 2π are in their simplest form as typed: what is left is the decimal.
+        if d.steps.isEmpty, let line = ev.solution, line.exact.contains("≈") { d.steps.append(Step(label: "Evaluating as a decimal", math: t(line.exact))) }
         d.solutions = evaluationSolutions(ev)
         return d
     }
@@ -250,6 +273,53 @@ func evaluationDetails(_ ev: Evaluation) -> Details {
 
 // The value, and its decimal where the card gives one. What was taken for a constant is in the
 // working, not among the answers.
+// The mean of a list, its median, and its spread, as they are worked on paper and in fractions.
+private func listSteps(_ e: Expr, lead: String) -> [Step]? {
+    guard case .apply(let f, let args) = e, ["mean", "average", "avg", "median", "var", "variance", "varp", "stdev", "stdevp"].contains(f), (2...20).contains(args.count),
+          case let v = args.compactMap({ a -> Rational? in if case .exact(let r)? = a.number { r } else { nil } }), v.count == args.count else { return nil }
+    func s(_ r: Rational) -> String { r.terminatingDecimal.map { $0.count <= 6 ? $0 : r.description } ?? r.description }
+    func b(_ r: Rational) -> String { r.isNegative || s(r).contains("/") ? "(\(s(r)))" : s(r) }
+    func add(_ xs: [Rational]) -> Rational? { xs.reduce(Rational(0)) { a, x in a.flatMap { $0 + x } } }
+    if f == "median" {
+        let sorted = v.sorted { $0.double < $1.double }, k = sorted.count
+        var steps = [Step(label: "Ordering the values", math: t(sorted.map(s).joined(separator: ", ")))]
+        if k % 2 == 1 { steps.append(Step(label: "Taking the middle value", math: t(lead + s(sorted[k / 2])), note: "It is number \(k / 2 + 1) of \(k).")) }
+        else if let sum = sorted[k / 2 - 1] + sorted[k / 2], let half = sum / Rational(2)! {
+            steps.append(Step(label: "Taking the mean of the middle two", math: row(t(lead), .fraction(t("\(s(sorted[k / 2 - 1])) + \(b(sorted[k / 2]))"), t("2")), t(" = \(s(half))"))))
+        }
+        return steps
+    }
+    guard let total = add(v), let n = Rational(v.count), let mean = total / n else { return nil }
+    let first = Step(label: "Finding the mean", math: row(t("x̄ = "), .fraction(t(v.enumerated().map { $0.offset == 0 ? s($0.element) : " + " + b($0.element) }.joined()), t("\(v.count)")), t(" = "), .fraction(t(s(total)), t("\(v.count)")), t(mean.isWhole || s(mean) != mean.description ? " = \(s(mean))" : "")))
+    if ["mean", "average", "avg"].contains(f) {
+        return [Step(label: "Adding the values", math: t("Σx = \(v.enumerated().map { $0.offset == 0 ? s($0.element) : " + " + b($0.element) }.joined()) = \(s(total))")),
+                Step(label: "Dividing by how many there are", math: row(t("x̄ = "), .fraction(t(s(total)), t("\(v.count)")), t(" = \(s(mean))")))]
+    }
+    let away = v.compactMap { ($0 - mean).flatMap { $0 * $0 } }
+    guard away.count == v.count, let squares = add(away) else { return nil }
+    let sample = ["var", "variance", "stdev"].contains(f), below = sample ? v.count - 1 : v.count
+    guard let d = Rational(below), let variance = squares / d else { return nil }
+    var steps = [first,
+                 Step(label: "Squaring each distance from the mean", math: t("Σ(x − x̄)² = " + away.enumerated().map { ($0.offset == 0 ? "" : " + ") + s($0.element) }.joined() + " = \(s(squares))")),
+                 Step(label: sample ? "Dividing by n − 1" : "Dividing by n", math: row(t("σ² = "), .fraction(t(s(squares)), t("\(below)")), t(" = \(s(variance))")), note: sample ? "For a sample, one less than the number of values." : nil)]
+    if f.hasPrefix("stdev"), let root = Surd(variance).squareRoot {
+        steps.append(Step(label: "Taking the square root", math: row(t("σ = "), .root(t(s(variance))), t(" = "), typeset(root.expression, ""))))
+    }
+    return steps
+}
+
+// a + ar + ar² + …, to infinity: a/(1 − r).
+private func geometricSteps(_ e: Expr, lead: String) -> [Step]? {
+    guard case .sum(let k, let from, let to, let body, false) = e, to.eval(0) == .infinity, let start = Rational(decimal: from.eval(0)), start.isWhole else { return nil }
+    let terms = (0..<5).map { body.setting(k, to: Double(start.top + $0)).eval(0) }
+    guard terms.allSatisfy({ $0.isFinite && $0 != 0 }), let (ap, aq) = rational(terms[0]), let (rp, rq) = rational(terms[1] / terms[0]), let a = Rational(ap, aq), let r = Rational(rp, rq), abs(r.double) < 1,
+          zip(terms, terms.dropFirst()).allSatisfy({ abs($1 / $0 - r.double) < 1e-9 }), let one = Rational.one - r, let sum = a / one else { return nil }
+    func m(_ r: Rational) -> Math { typeset(Surd(r).expression, "") }
+    return [Step(label: "Identifying the geometric series", math: row(t("a = "), m(a), t(",  r = "), m(r)), note: "Each term is the one before multiplied by r, and |r| < 1, so the sum converges."),
+            Step(label: "Applying the formula for the sum to infinity", math: row(t("S = "), .fraction(t("a"), t("1 − r")), t(" = "), .fraction(m(a), row(t("1 − "), r.isNegative ? .group(m(r)) : m(r))))),
+            Step(label: "Simplifying", math: row(t(lead), m(sum)))]
+}
+
 private func evaluationSolutions(_ ev: Evaluation) -> [Math] {
     guard let solution = ev.solution else { return [] }
     guard solution.approx != nil, ev.expr.constants.isEmpty else { return [t(solution.exact)] }
@@ -1191,6 +1261,9 @@ private func render(_ e: Expr, _ n: String) -> (math: Math, level: Int) {
         // −2x is minus 2x, not (−2)·x.
         if case .neg(let inner) = a, case .num = inner { return (row(t("−"), render(.op("*", inner, b), n).math), 1) }
         let l = wrap(render(a, n), 2), r = wrap(render(b, n), 2)
+        // √3 i, the i clear of the bar; 2π√3.
+        if case .index("i") = b, let last = Math.lastPart(l), case .root = last { return (row(l, t(" i")), 2) }
+        if case .call("sqrt", _) = b, l.plain.hasSuffix("π") { return (row(l, r), 2) }
         // Juxtaposed as on paper, 2n and (x + 1)(x − 1); a dot where that would misread, 2·3 and x·x.
         let first = r.plain.first
         if first == "(" { return (row(l, r), 2) }
@@ -1214,6 +1287,8 @@ private func render(_ e: Expr, _ n: String) -> (math: Math, level: Int) {
     case .op("^", let a, .op("/", .num(1), .num(let k))) where k == k.rounded() && k >= 2 && k <= 99:
         let radicand = render(a, n).math
         return (k == 2 ? .root(radicand) : .radical(radicand, index: t(decimal(k))), 4)
+    case .op("^", let a, .num(let k)) where a.hasUnknown && k != k.rounded() && (2 * k) == (2 * k).rounded() && abs(k) < 100:
+        return (.power(wrap(render(a, n), 4), t("\(minus(Int(2 * k)))/2")), 3)
     case .op(_, let a, let b):
         return (.power(wrap(render(a, n), 4), render(b, n).math), 3)
     case .call(let f, let a):

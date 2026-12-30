@@ -333,5 +333,10 @@ struct Given {
     var values: [Double] { formula != nil ? [] : found ?? Solver.values(substituted) }
     // What was typed, as it was understood: the formula, then the values given to it.
     var interpretation: Math? { details.map { row($0.equation, t(",   " + given.joined(separator: ",   "))) } }
-    var copyText: String? { if let formula { return formula }; return found.map { $0.map { String(format: "%.12g", $0) }.joined(separator: ", ") } ?? Solver.copy(substituted) }
+    var copyText: String? { if let formula { return formula }; return found.map { $0.map { String(format: "%.12g", $0) }.joined(separator: ", ") } ?? shown }
+    // What it comes to in the letters left, as the card has it: y + 2 for x + y, x = 2.
+    private var shown: String? {
+        guard case .unfinished? = Analyzer.read(substituted)?.intent else { return Solver.copy(substituted) }
+        return solution.exact.replacingOccurrences(of: "^= ", with: "", options: .regularExpression).replacingOccurrences(of: "−", with: "-")
+    }
 }

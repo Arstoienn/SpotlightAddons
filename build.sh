@@ -17,7 +17,7 @@ cp -R build/astronomy-runtime "$app/Contents/Resources/Astronomy/runtime"
 # Python runs with -B: bytecode writes must never invalidate the signed app's resource seal.
 find "$app/Contents/Resources/Astronomy/runtime" -type d -name __pycache__ -prune -exec rm -rf {} +
 cp AppIcon.icns "$app/Contents/Resources/"   # drawn by icon.swift
-swiftc -O -o "$app/Contents/MacOS/SpotlightAddons" Sources/*.swift
+swiftc -O -wmo -num-threads 8 -o "$app/Contents/MacOS/SpotlightAddons" Sources/*.swift
 
 # A real identity keeps the Accessibility permission across rebuilds; ad hoc loses it every time.
 identity=$(security find-identity -v -p codesigning | awk -F'"' '/Apple Development/ { print $2; exit }')

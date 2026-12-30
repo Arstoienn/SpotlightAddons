@@ -1,5 +1,4 @@
 import AppKit
-import Charts
 import SwiftUI
 
 // The card, grown: resting the pointer on it opens the working in a glass panel that starts as
@@ -18,6 +17,15 @@ final class DetailPanel {
     private var onCollapsed: () -> Void = {}
     private var shadowTimer: Timer?
     private var pinches: PinchForwarder?
+    private let margin = Chrome.shadowRoom
+    private var card = NSRect.zero      // the card it grew from
+    private var room: CGFloat = 0       // as tall as the screen lets it be
+    private var fitting: CGFloat = 0    // as tall as the working is, the page of it that is shown
+    private var foot: CGFloat?          // Spotlight's bottom edge, when it is known
+    private var least: CGFloat = 360    // over a Spotlight of its field alone, with no list to reach down to
+    private var closing: Date?   // since when it has been on its way back to the card
+    private var resizes = 0
+    private var turns = 0        // counts each start one way or the other, so that one overtaken does not finish
     var isOpen: Bool { panel != nil }
 
     // onCovered: the panel is on screen, drawn, over the card, which can now be put away. Until
@@ -37,16 +45,17 @@ final class DetailPanel {
         // within it. Only where Spotlight is hardly taller than its field, which would leave the
         // working a slit, does the panel go on past it, as far as the working or the screen allows.
         // With the card below Spotlight there is nothing under the panel to cover.
-        let reach = spotlightBottom.map { card.maxY - $0 } ?? 0
-        let fitting = measure.fittingSize.height
-        let height = spotlightBottom == nil ? min(fitting, room) : min(max(reach, min(fitting, 360)), room)
-        // On Spotlight's bottom edge, the panel lies on Spotlight edge for edge, and its shadow
-        // would fall on Spotlight's, darker where they meet and off at the corners.
-        let onSpotlight = height == reach
+        self.card = card
+        self.room = room
+        fitting = measure.fittingSize.height
+        // Tall enough for a drawing to be seen whole, with its title and the buttons under it, once scrolled to.
+        // Astronomy's pages are each a drawing, or a list, by itself.
+        foot = spotlightBottom
+        least = answer.isAstronomy || details.chromaticity != nil || details.sheets.contains(where: \.look.isMap) ? 600 : details.graph != nil || details.diagram != nil || details.circuit != nil || details.bishop != nil ? 460 : 360
+        let (height, onSpotlight) = size(spotlightBottom)
         let target = NSRect(x: card.minX, y: card.maxY - height, width: width, height: height)
-        // Lying on Spotlight, the window has room round the glass for the shadow drawn by hand on
-        // the part above Spotlight, which Spotlight's own shadow does not reach.
-        let margin = onSpotlight ? Chrome.shadowRoom : Chrome.margin
+        // Room round the glass for the shadow drawn by hand.
+        let margin = Chrome.shadowRoom
 
         let panel = NSPanel(contentRect: target.insetBy(dx: -margin, dy: -margin),
                             styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
@@ -61,41 +70,125 @@ final class DetailPanel {
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
 
         let model = DetailModel(cardHeight: card.height)
-        // Above Spotlight: the card, and the gap of 8 points between it and Spotlight's top edge.
-        let above: CGFloat? = onSpotlight ? card.height + 8 : nil
+        model.height = height
+        model.onSpotlight = onSpotlight
+        model.contentChanged = { [weak self] in self?.fit(content: $0) }
         let host = FirstMouseHostingView(rootView: ZStack(alignment: .topLeading) {
-            if let above { TopShadow(above: above, margin: margin, model: model) }
+            // Above Spotlight: the card, and the gap of 8 points between it and Spotlight's top edge.
+            TopShadow(above: card.height + 8, margin: margin, width: card.width, model: model)
             ExpandingDetail(answer: answer, d: details, model: model).padding(margin)
         })
         panel.contentView = host
 
         let tracker = ExitTracker { [weak self] in self?.collapse() }
-        tracker.inside = { [weak panel] in
-            panel.map { $0.frame.insetBy(dx: margin, dy: margin).contains(NSEvent.mouseLocation) } ?? false
+        tracker.onReturn = { [weak self] in self?.returned() }
+        tracker.inside = { [weak self, weak panel] in
+            _ = panel
+            return self?.glass.contains(NSEvent.mouseLocation) ?? false
         }
-        host.addTrackingArea(NSTrackingArea(rect: host.bounds.insetBy(dx: margin, dy: margin),
-                                            options: [.mouseEnteredAndExited, .activeAlways], owner: tracker, userInfo: nil))
         self.tracker = tracker
         self.model = model
         self.panel = panel
-        pinches = PinchForwarder(panel)
+        watchPointer()
+        pinches = PinchForwarder(panel) { [weak self] in self?.glass.contains($0) ?? false }
         host.layoutSubtreeIfNeeded()
         panel.displayIfNeeded()
         panel.orderFrontRegardless()
+        guard !Motion.reduced else { return appear(panel, model, onCovered) }
         DispatchQueue.main.async { [weak self] in
             onCovered()
-            self?.followShadow(for: 0.5)
-            withAnimation(.spring(duration: 0.42, bounce: 0.1)) {
-                model.expanded = true
-            } completion: {
-                // Only now, at full size, does a scroller mean the working is longer than the panel.
-                model.settled = true
-            }
+            self?.grow()
         }
+    }
+
+    // How tall it is open, and whether that is down to Spotlight's bottom edge, on which it then lies edge
+    // for edge: its own shadow would fall on Spotlight's, darker where they meet and off at the corners.
+    private func size(_ spotlightBottom: CGFloat?) -> (height: CGFloat, onSpotlight: Bool) {
+        guard let spotlightBottom else { return (min(fitting, room), false) }
+        let reach = card.maxY - spotlightBottom
+        let height = min(max(reach, min(fitting, least)), room)
+        return (height, height == reach)
+    }
+
+    // The glass open, on the screen: the window may for a moment be larger, as it grows or shrinks.
+    private var glass: NSRect { NSRect(x: card.minX, y: card.maxY - (model?.height ?? 0), width: card.width, height: model?.height ?? 0) }
+
+    // Spotlight's list has grown or shrunk under the open panel, as it does when its results come in after
+    // the panel has opened: down to its new bottom edge, or back up to it. The window is as large as the
+    // larger of the two while the glass moves, and only the glass moves.
+    func follow(spotlightBottom: CGFloat?) {
+        guard let panel, let model, closing == nil else { return }
+        foot = spotlightBottom
+        let (height, onSpotlight) = size(spotlightBottom)
+        guard abs(height - model.height) > 1 || onSpotlight != model.onSpotlight else { return }
+        func fit(_ height: CGFloat) {
+            panel.setFrame(NSRect(x: card.minX, y: card.maxY - height, width: card.width, height: height).insetBy(dx: -margin, dy: -margin), display: true)
+        }
+        resizes += 1
+        let mine = resizes
+        fit(max(height, model.height))
+        panel.hasShadow = !onSpotlight
+        followShadow(for: 0.6)
+        withAnimation(Motion.reduced ? nil : Motion.open) {
+            model.height = height
+            model.onSpotlight = onSpotlight
+        }
+        watchPointer()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in
+            if let self, mine == resizes, self.panel === panel { fit(height) }
+        }
+    }
+
+    // What is in it has become taller or shorter, as when another of its pages is chosen: the panel with it, by
+    // the same rule as when it opened. But never drawn in from under the pointer, which would close it.
+    private func fit(content: CGFloat) {
+        guard let model, model.settled, closing == nil, abs(content - fitting) > 1 else { return }
+        let before = fitting
+        fitting = content
+        let height = size(foot).height
+        if height < model.height, RowTargetView.pointer().y < card.maxY - height + 12 { fitting = before } else { follow(spotlightBottom: foot) }
+    }
+
+    // The pointer is watched over the glass, and not the room about it.
+    private func watchPointer() {
+        guard let host = panel?.contentView, let tracker, let model else { return }
+        for area in host.trackingAreas where area.owner === tracker { host.removeTrackingArea(area) }
+        let top = host.isFlipped ? margin : host.bounds.height - margin - model.height
+        host.addTrackingArea(NSTrackingArea(rect: NSRect(x: margin, y: top, width: card.width, height: model.height),
+                                            options: [.mouseEnteredAndExited, .mouseMoved, .activeAlways], owner: tracker, userInfo: nil))
+    }
+
+    // Open from wherever it is: from the card, or from part of the way back to it.
+    private func grow() {
+        guard let model else { return }
+        closing = nil
+        turns += 1
+        let mine = turns
+        followShadow(for: 0.5)
+        withAnimation(Motion.open) {
+            model.expanded = true
+        } completion: { [weak self] in
+            guard let self, mine == turns else { return }
+            // Only now, at full size, does a scroller mean the working is longer than the panel.
+            model.settled = true
+            model.handsOver = false
+        }
+    }
+
+    // With motion reduced, nothing grows: the panel is at its full size, and fades in over the card.
+    private func appear(_ panel: NSPanel, _ model: DetailModel, _ onCovered: @escaping () -> Void) {
+        panel.alphaValue = 0
+        model.expanded = true
+        model.settled = true
+        NSAnimationContext.runAnimationGroup({ $0.duration = 0.18; panel.animator().alphaValue = 1 }, completionHandler: { [weak self] in
+            // Not if it has been left or closed meanwhile: the card is then what is to be seen.
+            if self?.panel === panel, self?.closing == nil { onCovered() }
+        })
     }
 
     private func followShadow(for duration: TimeInterval) {
         shadowTimer?.invalidate()
+        guard panel?.hasShadow == true else { return }
         let end = Date().addingTimeInterval(duration)
         let timer = Timer(timeInterval: 1.0 / 120, repeats: true) { [weak self] timer in
             self?.panel?.invalidateShadow()
@@ -106,43 +199,69 @@ final class DetailPanel {
     }
 
     // The way it came: back up into the card's shape, whose top it never stopped showing, so the
-    // card can take over without a seam.
+    // card can take over without a seam. It is still open until it is there: the pointer brought back
+    // turns it round where it is, at the speed it has (returned).
     func collapse() {
-        guard let panel, let model else { return }
-        self.panel = nil
-        self.model = nil
-        tracker = nil
-        pinches = nil
+        guard let panel, let model, closing == nil else { return }
+        closing = Date()
+        turns += 1
+        let mine = turns
         model.settled = false
-        let done = onCollapsed
-        let timer = Timer(timeInterval: 1.0 / 120, repeats: true) { _ in panel.invalidateShadow() }
-        RunLoop.main.add(timer, forMode: .common)
-        let close = {
-            withAnimation(.spring(duration: 0.3, bounce: 0)) {
-                model.expanded = false
-            } completion: {
-                timer.invalidate()
-                // The card first, then the panel off the top of it a moment later: never neither.
-                done()
-                DispatchQueue.main.async { panel.orderOut(nil) }
+        guard !Motion.reduced else {
+            onCollapsed()
+            return close(animated: true)
+        }
+        followShadow(for: Motion.closed + Motion.handover)
+        let shrink = { [weak self] in
+            guard let self, mine == turns else { return }
+            withAnimation(Motion.close) { model.expanded = false }
+            DispatchQueue.main.asyncAfter(deadline: .now() + Motion.closed) { [weak self] in
+                guard let self, mine == turns else { return }
+                // The card comes in under the panel, and the panel goes from over it, half a step behind: at no
+                // moment neither, nor both at their full strength, one glass darkening the other.
+                onCollapsed()
+                forget()
+                panel.ignoresMouseEvents = true
+                DispatchQueue.main.asyncAfter(deadline: .now() + Motion.handover / 2) {
+                    NSAnimationContext.runAnimationGroup({ context in
+                        context.duration = Motion.handover
+                        context.timingFunction = CAMediaTimingFunction(name: .linear)
+                        panel.animator().alphaValue = 0
+                    }, completionHandler: { panel.orderOut(nil) })
+                }
             }
         }
         // The card has to be there, unseen, before it can fade in.
         if model.scrolled {
             model.handsOver = true
-            DispatchQueue.main.async(execute: close)
+            DispatchQueue.main.async(execute: shrink)
         } else {
-            close()
+            shrink()
         }
+    }
+
+    // The pointer back over the panel while it closes. One that has only slipped over the edge, a moment
+    // ago, is taken back anywhere; after that, only on the card, which is what there is left to point at.
+    func returned() {
+        guard let since = closing, let model, !Motion.reduced else { return }
+        let glass = self.glass, pointer = RowTargetView.pointer()
+        guard glass.contains(pointer), Date().timeIntervalSince(since) < 0.12 || pointer.y > glass.maxY - model.cardHeight else { return }
+        grow()
+    }
+
+    private func forget() {
+        turns += 1
+        closing = nil
+        panel = nil
+        model = nil
+        tracker = nil
+        pinches = nil
     }
 
     // When Spotlight goes or moves, or what was typed changes, the panel goes too, without shrinking.
     func close(animated: Bool) {
         guard let panel else { return }
-        self.panel = nil
-        model = nil
-        tracker = nil
-        pinches = nil
+        forget()
         guard animated else { return panel.orderOut(nil) }
         NSAnimationContext.runAnimationGroup({ context in
             context.duration = 0.15
@@ -159,37 +278,81 @@ enum Chrome {
     // it; the card and the panel are then of the same glass.
     static var pill = false
     static var radius: CGFloat { pill ? 33 : 26 }
+    // The corners of what sits inside the panel, twelve points in from its edge: concentric with its own.
+    static var inner: CGFloat { radius - 12 }
     // The glass: in the pill's look the card is round right round its ends, as Siri's field is, up to that
     // field's own 43 points.
     static func corner(_ height: CGFloat) -> CGFloat { pill ? min(43, height / 2) : radius }
     // Siri's look is dark on a light Mac as well, and so are the card and the panel in it.
     static var appearance: NSAppearance? { pill ? NSAppearance(named: .darkAqua) : nil }
-    static func shape(open: Bool, height: CGFloat) -> RoundedRectangle {
-        RoundedRectangle(cornerRadius: open ? radius : corner(height), style: pill ? .circular : .continuous)
+    // height: the card's. Open, the panel keeps the card's own corners at the top, for its top never moves and is to
+    // be the same edge before and after; at the foot it has those of Spotlight's list, on which it lies.
+    static func shape(open: Bool, height: CGFloat) -> UnevenRoundedRectangle {
+        let top = corner(height), foot = open ? radius : top
+        return UnevenRoundedRectangle(topLeadingRadius: top, bottomLeadingRadius: foot, bottomTrailingRadius: foot, topTrailingRadius: top, style: pill ? .circular : .continuous)
     }
     // Glass 64 points high or less is taken for a small control and turns dark over a dark page
     // behind it, light mode or not, where Spotlight's own glass keeps to the system's appearance.
     // A point or two more and the card keeps to it too.
     static let cardHeight: CGFloat = 66
-    // Room round the glass for a shadow drawn by hand.
-    static let shadowRoom: CGFloat = 56
+    // Room round the glass for a shadow drawn by hand: until nothing of it is left, for where the window
+    // ends it would be cut off in a line, seen on a white page.
+    static let shadowRoom: CGFloat = 104
 }
 
 // The shadow of the part of the panel above Spotlight, where the panel lies on Spotlight and the
 // system's shadow is off so as not to fall on Spotlight's: drawn round the glass of that part only,
 // none of it inside the glass, and fading out past Spotlight's top corners, where Spotlight's own shadow
 // carries on. Closed, the glass is the card's, and its shadow goes all round it.
+//
+// Drawn once for each, open and closed, and kept: a blur this wide is slow, and the panel opens in a third of a second.
 struct TopShadow: View {
     let above: CGFloat       // from the top of the glass to Spotlight's top edge
     let margin: CGFloat
+    let width: CGFloat
     let model: DetailModel
 
     var body: some View {
-        Canvas { context, size in
-            let width = size.width - 2 * margin
-            let glass = model.expanded ? above + 4 * Chrome.radius : model.cardHeight
-            let shape = Path(roundedRect: CGRect(x: margin, y: margin, width: width, height: glass),
-                             cornerRadius: model.expanded ? Chrome.radius : Chrome.corner(model.cardHeight), style: Chrome.pill ? .circular : .continuous)
+        ZStack(alignment: .top) {
+            picture(open: false).opacity(model.expanded ? 0 : 1)
+            picture(open: true).opacity(model.expanded ? 1 : 0)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .opacity(model.onSpotlight ? 1 : 0)   // elsewhere the system draws one round the whole of it
+        .allowsHitTesting(false)
+    }
+
+    @ViewBuilder private func picture(open: Bool) -> some View {
+        if let image = CastShadow.picture(CastShadow(open: open, above: above, margin: margin, width: width, card: model.cardHeight)) { Image(nsImage: image) }
+    }
+}
+
+private struct CastShadow: View {
+    let open: Bool
+    let above: CGFloat
+    let margin: CGFloat
+    let width: CGFloat       // of the glass
+    let card: CGFloat
+
+    @MainActor private static var kept: [String: NSImage] = [:]
+    @MainActor static func picture(_ shadow: CastShadow) -> NSImage? {
+        let scale = NSScreen.screens.map(\.backingScaleFactor).max() ?? 2
+        let name = "\(shadow.open) \(shadow.above) \(shadow.margin) \(shadow.width) \(shadow.card) \(scale) \(Chrome.pill)"
+        if let image = kept[name] { return image }
+        if kept.count > 12 { kept = [:] }
+        let renderer = ImageRenderer(content: shadow)
+        renderer.scale = scale
+        kept[name] = renderer.nsImage
+        return kept[name]
+    }
+
+    // Open, no further than it has faded out by.
+    private var height: CGFloat { open ? margin + above + 1.5 * Chrome.radius : card + 2 * margin }
+
+    var body: some View {
+        Canvas { context, _ in
+            let shape = Path(roundedRect: CGRect(x: margin, y: margin, width: width, height: open ? above + 4 * Chrome.radius : card),
+                             cornerRadius: Chrome.corner(card), style: Chrome.pill ? .circular : .continuous)
             // As the system draws a window's: a fine dark edge, and a soft fall below and round it, dark
             // enough to be seen over a dark page. A shadow is gone at about its radius from the glass.
             for (opacity, radius, down) in [(0.35, 1.0, 0.0), (0.2, 16.0, 4.0), (0.5, 44.0, 10.0)] {
@@ -200,22 +363,13 @@ struct TopShadow: View {
             context.blendMode = .destinationOut
             context.fill(shape, with: .color(.black))
         }
+        .frame(width: width + 2 * margin, height: height)
         // Open, it fades out down the round of Spotlight's corner, where Spotlight's own shadow comes in:
         // stopped at its top edge, it would leave a pale notch between the two.
         .mask {
-            GeometryReader { geometry in
-                let h = max(geometry.size.height, 1), edge = margin + above
-                if model.expanded {
-                    LinearGradient(stops: [.init(color: .black, location: 0),
-                                           .init(color: .black, location: min(1, edge / h)),
-                                           .init(color: .clear, location: min(1, (edge + 1.5 * Chrome.radius) / h))],
-                                   startPoint: .top, endPoint: .bottom)
-                } else {
-                    Color.black
-                }
-            }
+            LinearGradient(stops: open ? [.init(color: .black, location: 0), .init(color: .black, location: (margin + above) / height), .init(color: .clear, location: 1)]
+                                       : [.init(color: .black, location: 0), .init(color: .black, location: 1)], startPoint: .top, endPoint: .bottom)
         }
-        .allowsHitTesting(false)
     }
 }
 
@@ -232,14 +386,25 @@ private struct SpotlightGlass: ViewModifier {
     let open: Bool
     let height: CGFloat
     let pill: Bool
+    @Environment(\.accessibilityReduceTransparency) private var solid
+    @Environment(\.colorSchemeContrast) private var contrast
 
     func body(content: Content) -> some View {
         let shape = Chrome.shape(open: open, height: height)
-        if pill {
+        glass(content, shape)
+            // With contrast increased, an edge that can be seen on any page.
+            .overlay { if contrast == .increased { shape.strokeBorder(Color.primary.opacity(0.6), lineWidth: 1).allowsHitTesting(false) } }
+    }
+
+    @ViewBuilder private func glass(_ content: Content, _ shape: UnevenRoundedRectangle) -> some View {
+        if solid {
+            // Nothing seen through it, with transparency reduced.
+            content.background(pill ? Color(white: 0.11) : Color(nsColor: .windowBackgroundColor), in: shape)
+        } else if pill {
             content
                 .background(ObsidianShade(open: open).clipShape(shape))
                 .glassEffect(open ? .regular : .clear, in: shape)
-                .overlay(ObsidianEdge(open: open, shape: shape))
+                .overlay(ObsidianEdge(open: open, height: height))
         } else {
             content.glassEffect(.regular, in: shape)
         }
@@ -265,41 +430,78 @@ struct ObsidianShade: View {
 // The light on its edge. The card is lit from below: a bright line along the bottom, gone by the time
 // the edge has turned upwards, with a glow just inside it, and at the top no line at all, the glass's
 // own being covered. The open panel is lit along its top, as Siri's list is.
+//
+// Each look is drawn once and kept as a picture whose middle is stretched, its corners left as they are: drawn
+// afresh at every step of the panel's opening, six gradients the size of the panel, it held the opening to a
+// dozen steps a second.
 struct ObsidianEdge: View {
     let open: Bool
-    let shape: RoundedRectangle
+    let height: CGFloat      // the card's
+    var body: some View {
+        // Each laid over the same room by itself: side by side in a stack, the taller of the two, which cannot be
+        // less than its corners, stretched the other past the card's top and bottom.
+        Color.clear
+            .overlay(alignment: .top) { picture(open: false).opacity(open ? 0 : 1) }
+            .overlay(alignment: .top) { picture(open: true).opacity(open ? 1 : 0) }
+            .clipped()
+            .allowsHitTesting(false)
+    }
+
+    @ViewBuilder private func picture(open: Bool) -> some View {
+        if let image = EdgeLight.picture(open: open, height: open ? 140 : height, card: height) {
+            let cap = min(56, floor((image.size.height - 1) / 2)), side = floor((image.size.width - 1) / 2)
+            Image(nsImage: image).resizable(capInsets: EdgeInsets(top: cap, leading: side, bottom: cap, trailing: side), resizingMode: .stretch)
+        }
+    }
+}
+
+private struct EdgeLight: View {
+    let open: Bool
+    let height: CGFloat      // of the picture
+    let card: CGFloat        // of the card, whose corners the top has
+
+    @MainActor private static var kept: [String: NSImage] = [:]
+    @MainActor static func picture(open: Bool, height: CGFloat, card: CGFloat) -> NSImage? {
+        let scale = NSScreen.screens.map(\.backingScaleFactor).max() ?? 2, name = "\(open) \(height) \(card) \(scale) \(Chrome.pill)"
+        if let image = kept[name] { return image }
+        let renderer = ImageRenderer(content: EdgeLight(open: open, height: height, card: card).frame(width: 121, height: height))
+        renderer.scale = scale
+        kept[name] = renderer.nsImage
+        return kept[name]
+    }
 
     // Light from the lit edge inwards, as far as each point, in points.
-    private func fading(_ stops: [(CGFloat, Double)], _ height: CGFloat) -> LinearGradient {
+    private func fading(_ stops: [(CGFloat, Double)]) -> LinearGradient {
         LinearGradient(stops: stops.map { .init(color: .white.opacity($0.1), location: min(1, $0.0 / height)) },
                        startPoint: open ? .top : .bottom, endPoint: open ? .bottom : .top)
     }
 
     var body: some View {
-        GeometryReader { geometry in
-            let height = max(geometry.size.height, 1)
-            ZStack {
+        let shape = Chrome.shape(open: open, height: card)
+        ZStack {
+            if !open {
                 shape.strokeBorder(Color.black, lineWidth: 1.5)
                     .mask(LinearGradient(stops: [.init(color: .black, location: 0), .init(color: .black, location: 0.45), .init(color: .clear, location: 0.75)],
                                          startPoint: .top, endPoint: .bottom))
-                    .opacity(open ? 0 : 1)
-                // The glow: lines laid over one another, each a point further in.
-                ForEach(1..<6) { shape.strokeBorder(fading([(0, 0.035), (6, 0.03), (16, 0)], height), lineWidth: CGFloat($0)) }
-                shape.strokeBorder(fading([(0, 0.46), (3, 0.36), (10, 0.12), (22, 0.02), (34, open ? 0.06 : 0)], height), lineWidth: 1)
             }
+            // The glow: lines laid over one another, each a point further in.
+            ForEach(1..<6) { shape.strokeBorder(fading([(0, 0.035), (6, 0.03), (16, 0)]), lineWidth: CGFloat($0)) }
+            shape.strokeBorder(fading([(0, 0.46), (3, 0.36), (10, 0.12), (22, 0.02), (34, open ? 0.06 : 0)]), lineWidth: 1)
         }
-        .allowsHitTesting(false)
     }
 }
 
 // How far open the panel is. expanded drives the glass; settled says the opening has finished.
 @Observable final class DetailModel {
     let cardHeight: CGFloat
+    var height: CGFloat = 0        // of the glass, open
+    var onSpotlight = false        // down to Spotlight's bottom edge, and drawn with the shadow above it only
     var expanded = false
     var settled = false
     // Whether the working is scrolled away from its top, where the card is; and, as the panel closes from
     // there, that the card is to come in over it.
     @ObservationIgnored var scrolled = false
+    @ObservationIgnored var contentChanged: (CGFloat) -> Void = { _ in }   // how tall all that is in it is
     var handsOver = false
     init(cardHeight: CGFloat) { self.cardHeight = cardHeight }
 }
@@ -313,12 +515,12 @@ struct ExpandingDetail: View {
 
     var body: some View {
         GeometryReader { geometry in
-            DetailView(answer: answer, d: d, model: model, fill: geometry.size.height)
-                .frame(width: geometry.size.width, height: geometry.size.height, alignment: .top)
+            DetailView(answer: answer, d: d, model: model, fill: model.height)
+                .frame(width: geometry.size.width, height: model.height, alignment: .top)
                 // Open, the glass is thickened, so that Spotlight's list under it does not show through
                 // (glass on glass); closed, it is the card's own.
                 .background(.background.opacity(model.expanded ? 0.55 : 0))
-                .frame(height: model.expanded ? geometry.size.height : model.cardHeight, alignment: .top)
+                .frame(height: model.expanded ? model.height : model.cardHeight, alignment: .top)
                 .clipShape(Chrome.shape(open: model.expanded, height: model.cardHeight))
                 .spotlightGlass(open: model.expanded, height: model.cardHeight)
         }
@@ -350,7 +552,11 @@ private final class ExitTracker: NSResponder {
         }
     }
 
+    override func mouseEntered(with event: NSEvent) { onReturn() }
+    override func mouseMoved(with event: NSEvent) { onReturn() }
+
     var inside: () -> Bool = { false }
+    var onReturn: () -> Void = {}
 }
 
 // The graph's mouse and trackpad, taken in AppKit, where they arrive even though the panel is
@@ -361,29 +567,36 @@ struct GraphInput: NSViewRepresentable {
     var onDragEnd: () -> Void
     var onZoom: (Double, CGPoint) -> Void   // factor (under 1 zooms in) and where, from the top left
     var onReset: () -> Void
+    var onGrab: () -> Void = {}             // pressed, before it is known to be a drag: whatever is moving stops
+    var onFling: (CGSize) -> Void = { _ in }   // let go of while moving, at so many points a second
+    var onClick: (CGPoint) -> Void = { _ in }  // pressed and let go of in one place
 
     func makeNSView(context: Context) -> GraphInputView { GraphInputView() }
     func updateNSView(_ view: GraphInputView, context: Context) { view.input = self }
 }
 
-final class GraphInputView: NSView {
+final class GraphInputView: PinchedView {
     var input: GraphInput?
     private var start: NSPoint?
-
-    override var isFlipped: Bool { true }
-    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
-
-    private func point(_ event: NSEvent) -> NSPoint { convert(event.locationInWindow, from: nil) }
+    private var dragged = false
+    private var track: [(at: TimeInterval, place: NSPoint)] = []
 
     override func mouseDown(with event: NSEvent) {
-        if event.clickCount == 2 { return input?.onReset() ?? () }
+        super.mouseDown(with: event)
+        input?.onGrab()
         start = point(event)
+        dragged = false
+        track = []
         NSCursor.closedHand.push()
     }
 
     override func mouseDragged(with event: NSEvent) {
         guard let start else { return }
         let p = point(event)
+        track = track.suffix(20) + [(event.timestamp, p)]
+        // A hand that only clicks trembles by a point or so.
+        guard dragged || hypot(p.x - start.x, p.y - start.y) > 2 else { return }
+        dragged = true
         input?.onDrag(CGSize(width: p.x - start.x, height: p.y - start.y))
     }
 
@@ -392,36 +605,78 @@ final class GraphInputView: NSView {
         start = nil
         NSCursor.pop()
         input?.onDragEnd()
+        // Two clicks go back to the first view, told when the second is let go: one drag straight after another
+        // is counted as a second click too, and is a drag all the same.
+        if dragged { input?.onFling(Momentum.velocity(track, ending: event.timestamp)) } else if event.clickCount == 2 { input?.onReset() } else { input?.onClick(point(event)) }
     }
 
-    override func magnify(with event: NSEvent) { pinch(event.magnification, at: event.locationInWindow) }
-}
-
-extension GraphInputView: Pinchable {
-    func pinch(_ magnification: CGFloat, at windowPoint: NSPoint) {
-        input?.onZoom(1 / (1 + Double(magnification)), convert(windowPoint, from: nil))
+    // A drag that is on, which counts from where it began, begins again from here.
+    override func zoom(_ factor: Double, about point: CGPoint) {
+        input?.onZoom(factor, point)
+        if dragged, start != nil, let last = track.last { input?.onDragEnd(); start = last.place }
     }
 }
 
-// A view that zooms when pinched. A pinch on the trackpad goes only to the app in front, which while
-// the panel is open is Spotlight, not this one; so the panel watches for pinches everywhere and hands
-// each one over the panel to the view under the pointer (PinchForwarder). One made over the panel
-// while this app is in front reaches the view itself, through magnify(with:).
-protocol Pinchable: NSView {
-    func pinch(_ magnification: CGFloat, at windowPoint: NSPoint)
+// A drawing that zooms when pinched, and goes on zooming for a moment at the speed it had when the fingers leave
+// the trackpad, as it goes on moving when it is thrown. Two fingers laid on it, or a press, stop it.
+//
+// A pinch on the trackpad goes only to the app in front, which while the panel is open is Spotlight, not this
+// one; so the panel listens for pinches everywhere and hands them on (PinchForwarder).
+class PinchedView: NSView {
+    private let coast = Momentum()
+    private var track: [(at: TimeInterval, place: NSPoint)] = []
+    private var spread: CGFloat = 0   // how far this pinch has gone, in points: so many for each e times nearer
+    private static let each: CGFloat = 300
+
+    override var isFlipped: Bool { true }
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    func point(_ event: NSEvent) -> NSPoint { convert(event.locationInWindow, from: nil) }
+
+    // factor: under 1 is nearer. The point is from the top left.
+    func zoom(_ factor: Double, about point: CGPoint) {}
+
+    // Where the pointer is not on the drawing, it is about the middle of it.
+    func pinch(_ magnification: CGFloat, _ phase: NSEvent.Phase, at windowPoint: NSPoint, time: TimeInterval) {
+        coast.stop()
+        let p = convert(windowPoint, from: nil), about = bounds.contains(p) ? p : CGPoint(x: bounds.midX, y: bounds.midY)
+        if phase.contains(.began) { (track, spread) = ([], 0) }
+        if magnification != 0, magnification > -0.9 {
+            spread += log(1 + magnification) * PinchedView.each
+            track = track.suffix(20) + [(time, NSPoint(x: spread, y: 0))]
+            zoom(1 / (1 + Double(magnification)), about: about)
+        }
+        guard phase.contains(.ended) else { return }
+        var gone: CGFloat = 0
+        coast.start(Momentum.velocity(track, ending: time)) { [weak self] now in
+            guard let self, window != nil, NSEvent.pressedMouseButtons == 0 else { self?.coast.stop(); return }
+            zoom(exp(-Double((now.width - gone) / PinchedView.each)), about: about)
+            gone = now.width
+        }
+        track = []
+    }
+
+    override func mouseDown(with event: NSEvent) { coast.stop() }
+    override func scrollWheel(with event: NSEvent) {
+        if event.phase.contains(.mayBegin) { coast.stop() }
+        super.scrollWheel(with: event)
+    }
 }
 
-// While the panel is open: each pinch made with the pointer over it, though sent to Spotlight, zooms
-// whatever graph or diagram is under the pointer, as a pinch over Spotlight's own window would. The
-// pinches are read from a listening event tap, which only looks: Spotlight still gets each one. (A
-// global NSEvent monitor does not see them.) While this app is in front its own windows get them.
+// While the panel is open: each pinch made with the pointer on it, though sent to Spotlight, zooms a drawing
+// in it: the one under the pointer, or else the nearest that is in view, since the pointer that opened the panel
+// is still where the card was. It is the same drawing from the start of a pinch to its end. The pinches
+// are read from a listening event tap, which only looks: Spotlight still gets each one. (A global NSEvent
+// monitor does not see them.)
 final class PinchForwarder {
     private weak var panel: NSPanel?
+    private let isOver: (NSPoint) -> Bool   // on the glass, and not in the room round it for the shadow
     private var tap: CFMachPort?
     private var source: CFRunLoopSource?
+    private weak var target: PinchedView?
 
-    init(_ panel: NSPanel) {
+    init(_ panel: NSPanel, isOver: @escaping (NSPoint) -> Bool) {
         self.panel = panel
+        self.isOver = isOver
         let mask = CGEventMask(1) << 29   // gestures, of which a pinch is one
         let callback: CGEventTapCallBack = { _, type, event, refcon in
             guard let refcon else { return Unmanaged.passUnretained(event) }
@@ -429,7 +684,7 @@ final class PinchForwarder {
             if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
                 if let tap = me.tap { CGEvent.tapEnable(tap: tap, enable: true) }
             } else if let pinch = NSEvent(cgEvent: event), pinch.type == .magnify {
-                me.hand(pinch.magnification)
+                me.hand(pinch.magnification, pinch.phase, pinch.timestamp)
             }
             return Unmanaged.passUnretained(event)
         }
@@ -444,15 +699,28 @@ final class PinchForwarder {
         CGEvent.tapEnable(tap: tap, enable: true)
     }
 
-    private func hand(_ magnification: CGFloat) {
-        guard !NSRunningApplication.current.isActive, magnification != 0, let panel, panel.isVisible, let content = panel.contentView else { return }
-        let screen = NSEvent.mouseLocation
-        guard panel.frame.contains(screen) else { return }
-        let point = panel.convertPoint(fromScreen: screen)
-        var view = content.hitTest(content.convert(point, from: nil))
-        while let v = view, !(v is Pinchable) { view = v.superview }
-        guard let target = view as? Pinchable else { return }
-        target.pinch(magnification, at: point)
+    private func hand(_ magnification: CGFloat, _ phase: NSEvent.Phase, _ time: TimeInterval) {
+        guard let panel, panel.isVisible else { return }
+        let point = panel.convertPoint(fromScreen: NSEvent.mouseLocation)
+        if phase.contains(.began) || target == nil {
+            target = isOver(NSEvent.mouseLocation) ? drawing(at: point) : nil
+            if phase.contains(.began) { Log.note(target == nil ? "pinched: no drawing to zoom" : "pinched") }
+        }
+        target?.pinch(magnification, phase, at: point, time: time)
+        if phase.contains(.ended) || phase.contains(.cancelled) { target = nil }
+    }
+
+    private func drawing(at point: NSPoint) -> PinchedView? {
+        guard let content = panel?.contentView else { return nil }
+        // hitTest is asked in the coordinates of what the view is in, which here run up and not down as the view's
+        // own do: asked in those, a pinch went to whatever was as far from the other end of the panel.
+        var view = content.hitTest(content.superview?.convert(point, from: nil) ?? point)
+        while let v = view, !(v is PinchedView) { view = v.superview }
+        if let under = view as? PinchedView { return under }
+        func all(_ v: NSView) -> [PinchedView] { (v as? PinchedView).map { [$0] } ?? v.subviews.flatMap(all) }
+        // How far the part of it that is in view is from the pointer, up or down.
+        func away(_ v: PinchedView) -> CGFloat { let r = v.convert(v.visibleRect, to: nil); return max(r.minY - point.y, point.y - r.maxY, 0) }
+        return all(content).filter { $0.visibleRect.height > 60 }.min { away($0) < away($1) }
     }
 
     deinit {
@@ -470,13 +738,36 @@ struct DetailView: View {
     let d: Details
     let model: DetailModel
     let fill: CGFloat   // the panel's height, which the working is stretched to where it is shorter
+    // Whether there is more of the working above what is shown, and below it.
+    @State private var more = Edges(above: false, below: false)
+    private struct Edges: Equatable { var above: Bool, below: Bool }
+    // How high the command along the foot is, which is of more lines the more options are on.
+    @State private var bar = CommandBar.room
+    private var extra: CGFloat { d.draft == nil ? 0 : max(0, bar - CommandBar.room) }
 
     var body: some View {
-        ScrollView { DetailContent(answer: answer, d: d, expanded: model.expanded).frame(minHeight: fill, alignment: .top) }
+        ScrollView { DetailContent(answer: answer, d: d, expanded: model.expanded, measured: { model.contentChanged($0 + extra) }).padding(.bottom, extra).frame(minHeight: fill, alignment: .top) }
             .scrollIndicators(model.settled ? .automatic : .hidden)
             .scrollDisabled(!model.settled)
-            .onScrollGeometryChange(for: Bool.self) { $0.contentOffset.y + $0.contentInsets.top > 1 } action: { _, scrolled in
-                if model.expanded { model.scrolled = scrolled }
+            .onScrollGeometryChange(for: Edges.self) {
+                Edges(above: $0.contentOffset.y + $0.contentInsets.top > 1, below: $0.visibleRect.maxY < $0.contentSize.height - 1)
+            } action: { _, now in
+                if model.expanded { model.scrolled = now.above }
+                more = now
+            }
+            // What goes on past the glass fades out at its edge, and is not cut through.
+            .mask {
+                VStack(spacing: 0) {
+                    LinearGradient(colors: [.black.opacity(more.above ? 0 : 1), .black], startPoint: .top, endPoint: .bottom).frame(height: 20)
+                    Color.black
+                    // Gone before it is behind the command along the foot, where there is one.
+                    LinearGradient(stops: [.init(color: .black, location: 0), .init(color: .black.opacity(more.below || d.draft != nil ? 0 : 1), location: d.draft == nil ? 1 : 0.22)], startPoint: .top, endPoint: .bottom)
+                        .frame(height: d.draft == nil ? 20 : max(bar, CommandBar.room) + 14)
+                }
+                .animation(.easeOut(duration: 0.15), value: more)
+            }
+            .overlay(alignment: .bottom) {
+                if let draft = d.draft { CommandBar(draft: draft).onGeometryChange(for: CGFloat.self) { $0.size.height } action: { bar = $0 }.opacity(model.expanded ? 1 : 0) }
             }
             // Closed from further down, the working fades out where it stands and the card fades in at
             // the top, so that what the glass closes on is the card: not the foot of a graph, with the card
@@ -497,6 +788,7 @@ struct DetailContent: View {
     let answer: CardText
     let d: Details
     var expanded = true
+    var measured: (CGFloat) -> Void = { _ in }   // told how tall it is, without what it is stretched by
     @State private var shown = DetailContent.still
     // Set by the preview tool, which draws the panel once into a picture: everything in place
     // from the start, with nothing left to rise in.
@@ -505,13 +797,17 @@ struct DetailContent: View {
     static var astronomyPage = 0
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            CardFace(answer: answer, showInput: !expanded)
-            if answer.isAstronomy {
-                if expanded { AstronomyWorkingView(answer: answer, details: d, shown: shown) }
-            } else {
-                standardWorking
+        let foot = 8 + (d.draft == nil ? 0 : CommandBar.room)      // clear of the command along the foot
+        return VStack(alignment: .leading, spacing: 0) {
+            VStack(alignment: .leading, spacing: 0) {
+                CardFace(answer: answer, showInput: !expanded)
+                if answer.isAstronomy {
+                    if expanded { AstronomyWorkingView(answer: answer, details: d, shown: shown) }
+                } else {
+                    standardWorking
+                }
             }
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { measured($0 + 14 + SettingsButton.height + foot) }
 
             Spacer(minLength: 14)
             HStack {
@@ -520,7 +816,7 @@ struct DetailContent: View {
             }
             .opacity(shown ? 1 : 0)
             .padding(.horizontal, 12)
-            .padding(.bottom, 8)
+            .padding(.bottom, foot)
         }
         .onAppear { shown = true }
     }
@@ -528,7 +824,8 @@ struct DetailContent: View {
     private var standardWorking: some View {
         let working = d.presentation
         return VStack(alignment: .leading, spacing: 14) {
-            section("Working", index: 0) {
+            // Of what was only looked up there is no working, and what was typed is in the heading already.
+            if !working.steps.isEmpty || d.sheets.isEmpty { section("Working", index: 0) {
                 CopyRow(copy: LineCopy(d.equation)) {
                     labelled("Input") {
                         MathText(math: d.equation, size: 19)
@@ -549,9 +846,9 @@ struct DetailContent: View {
                         }
                     }
                 }
-            }
+            } }
 
-            section(working.solutionTitle, index: 1) {
+            if d.sheets.isEmpty { section(working.solutionTitle, index: 1) {
                 // A periodic function's dozen go in columns, so the graph stays in view.
                 if d.solutions.count > 3, d.whole == nil {
                     // Wide enough for the longest, an angle with its degrees after it.
@@ -587,14 +884,52 @@ struct DetailContent: View {
                         .padding(.horizontal, 16)
                         .padding(.top, 2)
                 }
-            }
+            } }
 
+            ForEach(Array(d.sheets.enumerated()), id: \.offset) { i, sheet in
+                section(sheet.title, index: i) {
+                    switch sheet.look {
+                    case .about: AboutBlock(rows: sheet.rows)
+                    case .map: PublicAddress()
+                    case .country(let code): CountryMap(code: code)
+                    case .facts: Facts(rows: sheet.rows)
+                    case .switches, .choice:
+                        if let draft = d.draft {
+                            let width = min(176, 14 + 8 * CGFloat(sheet.rows.map(\.label.count).max() ?? 0))
+                            ForEach(Array(sheet.rows.enumerated()), id: \.offset) { k, row in SwitchRow(row: row, k: k, choice: sheet.look == .choice, width: width, draft: draft) }
+                        }
+                    case .rows:
+                        ForEach(Array(sheet.rows.enumerated()), id: \.offset) { _, row in
+                            CopyRow(copy: LineCopy(t(""), whole: row.text), verticalPadding: 7) {
+                                VStack(alignment: .leading, spacing: 4) {
+                                    if !row.label.isEmpty { Text(verbatim: row.label).font(.system(size: 12)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) }
+                                    Text(verbatim: row.text).font(.system(size: row.code ? 13 : 15, design: row.code ? .monospaced : .default)).fixedSize(horizontal: false, vertical: true)
+                                }
+                            }
+                        }
+                    }
+                    if let note = sheet.note {
+                        Text(note).font(.system(size: 12)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true).padding(.horizontal, 16).padding(.top, 2)
+                    }
+                }
+            }
+            if let (picture, fingerprint) = d.bishop {
+                section("As ssh-keygen shows it", index: 2) {
+                    CopyRow(copy: LineCopy(t(""), whole: fingerprint + "\n" + picture)) {
+                        VStack(alignment: .leading, spacing: 10) {
+                            BishopView(fingerprint: fingerprint, picture: picture)
+                            Text("The fingerprint, and the drunken bishop’s walk over it: one step along a diagonal for every two bits, from S to E. Of a key, ssh-keygen writes its kind in the upper edge.")
+                                .font(.system(size: 13)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                }
+            }
             if let table = d.truthTable {
                 section("Truth table", index: 2) {
                     TruthTableView(table: table, probe: d.probe)
                         .padding(.horizontal, 14)
                         .padding(.vertical, 12)
-                        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(.quaternary.opacity(0.5)))
+                        .background(RoundedRectangle(cornerRadius: Chrome.inner, style: .continuous).fill(.quaternary.opacity(0.5)))
                 }
             }
             if let circuit = d.circuit {
@@ -602,7 +937,7 @@ struct DetailContent: View {
                     CircuitDiagram(layout: circuit, probe: d.probe)
                         .padding(.horizontal, 14)
                         .padding(.vertical, 14)
-                        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(.quaternary.opacity(0.5)))
+                        .background(RoundedRectangle(cornerRadius: Chrome.inner, style: .continuous).fill(.quaternary.opacity(0.5)))
                 }
             }
             if let chromaticity = d.chromaticity {
@@ -613,13 +948,12 @@ struct DetailContent: View {
             if let graph = d.graph {
                 section("Graph", index: 3) {
                     Plot(graph: graph)
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 14)
-                        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(.quaternary.opacity(0.5)))
+                        .background(RoundedRectangle(cornerRadius: Chrome.inner, style: .continuous).fill(.quaternary.opacity(0.5)))
                 }
             }
         }
         .padding(.horizontal, 12)
+        .padding(.top, 6)   // the working a step apart from the answer above it
     }
 
     private func section<Content: View>(_ title: String, index: Int, @ViewBuilder content: () -> Content) -> some View {
@@ -629,6 +963,118 @@ struct DetailContent: View {
     private func labelled<Content: View>(_ label: String, @ViewBuilder content: () -> Content) -> some View {
         Labelled(label, content: content)
     }
+}
+
+// An option with its switch, 0 or 1, as an input of a logic circuit has (CircuitView.swift), and worked as one is: a
+// click anywhere on it switches it, and what it writes in the command below is lit. Of commands, one is on at a time.
+private struct SwitchRow: View {
+    let row: Sheet.Row
+    let k: Int
+    let choice: Bool
+    let width: CGFloat
+    let draft: CommandDraft
+    @State private var pressed = false
+
+    var body: some View {
+        let on = choice ? draft.chosen == k : draft.on.contains(k)
+        HStack(alignment: .firstTextBaseline, spacing: 10) {
+            SwitchBadge(on: on).alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + 4.5 }
+            if choice {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(verbatim: row.text).font(.system(size: 13, design: .monospaced)).fixedSize(horizontal: false, vertical: true)
+                    Text(verbatim: row.label).font(.system(size: 12)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                }
+            } else {
+                Text(verbatim: row.label).font(.system(size: 13, weight: .medium, design: .monospaced)).lineLimit(1).minimumScaleFactor(0.7).frame(width: width, alignment: .leading)
+                Text(verbatim: row.text).font(.system(size: 13)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 16).padding(.vertical, 5)
+        .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.primary.opacity(pressed ? 0.08 : 0)))
+        .contentShape(Rectangle())
+        .overlay(ClickTarget(pressed: $pressed) {
+            if choice { draft.chosen = k } else if on { draft.on.remove(k) } else { draft.on.insert(k) }
+        })
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(on ? [.isButton, .isSelected] : .isButton)
+    }
+}
+
+// The command as it stands, along the foot of the panel however far it is scrolled: what each switch that is on has
+// written lit, as a wire that carries 1 is. A click anywhere on it copies it.
+private struct CommandBar: View {
+    static let room: CGFloat = 74
+    let draft: CommandDraft
+
+    var body: some View {
+        CopyRow(copy: LineCopy(t(""), whole: draft.text), horizontalPadding: 14, verticalPadding: 11, showsCopyIcon: true) {
+            draft.parts.enumerated().reduce(Text("")) { line, part in
+                line + Text(verbatim: (part.offset > 0 ? " " : "") + part.element.text).foregroundStyle(part.element.lit ? Color.accentColor : Color.primary)
+            }
+            .font(.system(size: 13, weight: .medium, design: .monospaced))
+            .fixedSize(horizontal: false, vertical: true)
+        }
+        // Circular: a continuous corner as large as half the bar draws its border past its ends.
+        .background(RoundedRectangle(cornerRadius: 19, style: .circular).fill(.regularMaterial))
+        .overlay(RoundedRectangle(cornerRadius: 19, style: .circular).strokeBorder(Color.primary.opacity(0.12), lineWidth: 0.5))
+        .padding(12)
+    }
+}
+
+// So many facts, each beside what it is a fact of.
+private struct Facts: View {
+    let rows: [Sheet.Row]
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
+                CopyRow(copy: LineCopy(t(""), whole: row.text), verticalPadding: 5) {
+                    HStack(alignment: .firstTextBaseline, spacing: 12) {
+                        Text(row.label).font(.system(size: 13)).foregroundStyle(.secondary).frame(width: 84, alignment: .leading)
+                        Text(verbatim: row.text).font(.system(size: 14)).fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// The address others see this Mac by, on a map, and each form of it under that to be copied.
+private struct PublicAddress: View {
+    private let whereabouts = Whereabouts.shared
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            AddressMap(whereabouts: whereabouts)
+            ForEach([("IPv4", whereabouts.state.four), ("IPv6", whereabouts.state.six)], id: \.0) { name, address in
+                // Room kept for both from the first, so that nothing moves as they come.
+                CopyRow(copy: address.map { LineCopy(t(""), whole: $0) }, verticalPadding: 6) {
+                    HStack(alignment: .firstTextBaseline, spacing: 12) {
+                        Text(name).font(.system(size: 12)).foregroundStyle(.secondary).frame(width: 36, alignment: .leading)
+                        Text(verbatim: address ?? (whereabouts.state.done ? "None" : "…")).font(.system(size: 13, design: .monospaced)).foregroundStyle(address == nil ? .secondary : .primary)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// What a thing is, in a sentence, and the lesser facts of it small beneath, all one block: a click on the address of
+// its page opens it.
+private struct AboutBlock: View {
+    let rows: [Sheet.Row]
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            ForEach(Array(rows.enumerated()), id: \.offset) { i, row in
+                if i == 0 { Text(verbatim: row.text).font(.system(size: 17)).fixedSize(horizontal: false, vertical: true).padding(.bottom, 3) }
+                else if let url = URL(string: row.text), row.label == "Homepage", url.scheme?.hasPrefix("http") == true {
+                    line(row.text).underline().overlay(ClickTarget { NSWorkspace.shared.open(url) }).help("Open in the browser")
+                } else { line(row.label.isEmpty ? row.text : row.label + ": " + row.text).fixedSize(horizontal: false, vertical: true) }
+            }
+        }
+        .padding(.horizontal, 16).padding(.vertical, 8)
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+    private func line(_ s: String) -> Text { Text(verbatim: s).font(.system(size: 12)).foregroundStyle(.secondary) }
 }
 
 // A titled section of the working, its rows straight on the glass as Spotlight's results are; each
@@ -651,8 +1097,8 @@ private struct WorkingSection<Content: View>: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
         }
         .opacity(shown ? 1 : 0)
-        .offset(y: shown ? 0 : 12)
-        .animation(.spring(response: 0.45, dampingFraction: 0.86).delay(0.06 + 0.05 * Double(index)), value: shown)
+        .offset(y: shown || Motion.reduced ? 0 : 10)
+        .animation(Motion.reduced ? nil : .spring(duration: 0.36, bounce: 0).delay(0.04 + 0.03 * Double(index)), value: shown)
     }
 }
 
@@ -690,6 +1136,7 @@ private struct PageBar<Page: Hashable>: View {
     }
     let items: [Item]
     @Binding var selection: Page
+    @State private var pressed: String?
 
     var body: some View {
         HStack(spacing: 2) {
@@ -701,9 +1148,9 @@ private struct PageBar<Page: Hashable>: View {
                     .lineLimit(1)
                     .padding(.horizontal, 12)
                     .padding(.vertical, 5)
-                    .background { Capsule().fill(.quaternary).opacity(on ? 1 : 0) }
+                    .background { Capsule().fill(.quaternary).opacity(on ? 1 : pressed == item.id ? 0.7 : 0) }
                     .contentShape(Capsule())
-                    .overlay(ClickTarget { selection = item.page })
+                    .overlay(ClickTarget(pressed: Binding(get: { pressed == item.id }, set: { pressed = $0 ? item.id : nil })) { selection = item.page })
                     .accessibilityElement()
                     .accessibilityLabel(item.title)
                     .accessibilityAddTraits(on ? [.isButton, .isSelected] : .isButton)
@@ -790,7 +1237,7 @@ private struct AstronomyWorkingView: View {
                 AstroDiagramView(diagram: picture)
                     .frame(maxWidth: .infinity)
                     .padding(14)
-                    .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(.quaternary.opacity(0.5)))
+                    .background(RoundedRectangle(cornerRadius: Chrome.inner, style: .continuous).fill(.quaternary.opacity(0.5)))
             }
         }
     }
@@ -942,6 +1389,7 @@ private struct CopyRow<Content: View>: View {
     var showsCopyIcon = false
     @ViewBuilder let content: Content
     @State private var hovering = false
+    @State private var pressed = false
     @State private var copied = false
     @State private var generation = 0
 
@@ -949,13 +1397,7 @@ private struct CopyRow<Content: View>: View {
         HStack(spacing: 8) {
             content.frame(maxWidth: .infinity, alignment: .leading)
             if copy != nil {
-                HStack(spacing: 5) {
-                    Image(systemName: copied ? "checkmark" : "doc.on.doc")
-                        .font(.system(size: 13, weight: .medium))
-                        .contentTransition(.symbolEffect(.replace))
-                    if copied { Text("Copied").font(.system(size: 12, weight: .medium)) }
-                }
-                .foregroundStyle(.secondary)
+                CopyMark(done: copied)
                 .frame(minWidth: showsCopyIcon ? 42 : nil)
                 .opacity(showsCopyIcon || hovering || copied ? 1 : 0)
             }
@@ -963,14 +1405,17 @@ private struct CopyRow<Content: View>: View {
         .padding(.horizontal, horizontalPadding)
         .padding(.vertical, verticalPadding)
         .background {
-            RoundedRectangle(cornerRadius: 14, style: .continuous)   // concentric with the panel's corners
+            RoundedRectangle(cornerRadius: Chrome.inner, style: .continuous)   // concentric with the panel's corners
                 .fill(.quaternary)
                 .opacity(hovering && copy != nil ? 1 : 0)
+                // Darker the moment it is pressed, not once it is let go.
+                .overlay { RoundedRectangle(cornerRadius: Chrome.inner, style: .continuous).fill(Color.primary.opacity(pressed ? 0.1 : 0)) }
         }
         .overlay {
-            if let copy { RowTarget(copy: copy, hovering: $hovering, copied: didCopy) }
+            if let copy { RowTarget(copy: copy, hovering: $hovering, pressed: $pressed, copied: didCopy) }
         }
-        .animation(.easeOut(duration: 0.12), value: hovering)
+        .animation(Motion.shade(hovering), value: hovering)
+        .animation(Motion.shade(pressed), value: pressed)
         .animation(.easeOut(duration: 0.15), value: copied)
     }
 
@@ -987,12 +1432,14 @@ private struct CopyRow<Content: View>: View {
 private struct RowTarget: NSViewRepresentable {
     let copy: LineCopy
     @Binding var hovering: Bool
+    @Binding var pressed: Bool
     let copied: () -> Void
 
     func makeNSView(context: Context) -> RowTargetView { RowTargetView() }
     func updateNSView(_ view: RowTargetView, context: Context) {
         view.copy = copy
         view.onHover = { hovering = $0 }
+        view.onPress = { if pressed != $0 { pressed = $0 } }
         view.copied = copied
     }
 }
@@ -1000,6 +1447,7 @@ private struct RowTarget: NSViewRepresentable {
 final class RowTargetView: NSView {
     var copy: LineCopy?
     var onHover: (Bool) -> Void = { _ in }
+    var onPress: (Bool) -> Void = { _ in }
     var copied: () -> Void = {}
     private(set) var inside = false
     private var watching: NSObjectProtocol?
@@ -1022,6 +1470,14 @@ final class RowTargetView: NSView {
         onHover(now)
     }
     nonisolated(unsafe) private static weak var lit: RowTargetView?
+
+    // Return copies the row the pointer is on, as a click on it does. False when it is on none.
+    static func copyLit() -> Bool {
+        lit?.look()
+        guard let row = lit, row.copy != nil, row.window?.isVisible == true else { return false }
+        row.put(asLatex: Prefs.copyLatex)
+        return true
+    }
 
     // On it: inside the row's own box, and where the scroll view shows it. (visibleRect is no help here:
     // inside SwiftUI's scroll view it is the whole of what is shown, row or not.)
@@ -1050,8 +1506,11 @@ final class RowTargetView: NSView {
     deinit { if let watching { NotificationCenter.default.removeObserver(watching) } }
 
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
-    override func mouseDown(with event: NSEvent) {}
+    override func mouseDown(with event: NSEvent) { onPress(true) }
+    // Drawn off the row, a press is taken back, and brought back to it, is on again.
+    override func mouseDragged(with event: NSEvent) { onPress(bounds.contains(convert(event.locationInWindow, from: nil))) }
     override func mouseUp(with event: NSEvent) {
+        onPress(false)
         if bounds.contains(convert(event.locationInWindow, from: nil)) { put(asLatex: Prefs.copyLatex) }
     }
 
@@ -1096,9 +1555,19 @@ final class RowTargetView: NSView {
 struct Plot: View {
     let graph: Graph
 
+    // Drawn again only for another view of it or another size, and not each time it is moved, as it is at every
+    // step of the panel's opening.
+    private struct Drawing: View, Equatable {
+        let key: [Double]
+        let graph: UUID
+        let draw: (inout GraphicsContext) -> Void
+        nonisolated static func == (a: Drawing, b: Drawing) -> Bool { a.key == b.key && a.graph == b.graph }
+        var body: some View { Canvas { context, _ in draw(&context) } }
+    }
+
     // Dashes long and dark enough not to be taken for the grid, which is solid and faint.
-    private static let styles: [(opacity: Double, dash: [CGFloat])] = [(0.85, []), (0.7, [7, 4]), (0.7, [1.5, 4]), (0.7, [9, 3, 2, 3])]
-    private func style(_ i: Int) -> (opacity: Double, dash: [CGFloat]) { Plot.styles[i % Plot.styles.count] }
+    private static let styles: [(opacity: Double, dash: [CGFloat])] = [(0.95, []), (0.75, [7, 4]), (0.75, [2.5, 4]), (0.75, [9, 3, 2.5, 3])]
+    private func style(_ i: Int) -> (opacity: Double, dash: [CGFloat]) { graph.curves[i].asymptote ? (0.55, [5, 5]) : Plot.styles[i % Plot.styles.count] }
 
     @State private var view: (x: ClosedRange<Double>, y: ClosedRange<Double>)?
     @State private var gestureStart: (x: ClosedRange<Double>, y: ClosedRange<Double>)?
@@ -1108,33 +1577,13 @@ struct Plot: View {
     var body: some View {
         let (xs, ys) = view ?? initial()
         VStack(alignment: .leading, spacing: 8) {
-            Chart {
-                RuleMark(y: .value("x axis", 0)).foregroundStyle(Color.primary.opacity(0.35)).lineStyle(StrokeStyle(lineWidth: 1))
-                RuleMark(x: .value("y axis", 0)).foregroundStyle(Color.primary.opacity(0.35)).lineStyle(StrokeStyle(lineWidth: 1))
-                ForEach(Array(graph.points.enumerated()).filter { xs.contains(Double($0.element.x)) }, id: \.offset) { _, point in
-                    let (px, py) = (Double(point.x), Double(point.y))
-                    PointMark(x: .value(graph.xName, px), y: .value(graph.yName, py))
-                        .symbol {
-                            Circle().strokeBorder(Color.primary, lineWidth: 2)
-                                .background(Circle().fill(.background))
-                                .frame(width: 11, height: 11)
-                        }
-                }
-            }
-            .chartXScale(domain: xs)
-            .chartYScale(domain: ys)
-            .chartXAxis { AxisMarks { AxisGridLine(stroke: StrokeStyle(lineWidth: 0.5)).foregroundStyle(Color.primary.opacity(0.1)); AxisValueLabel() } }
-            .chartYAxis { AxisMarks(position: .leading) { AxisGridLine(stroke: StrokeStyle(lineWidth: 0.5)).foregroundStyle(Color.primary.opacity(0.1)); AxisValueLabel() } }
-            .axisTitles(graph.titles)
-            .chartPlotStyle { $0.clipped() }
-            .chartOverlay { proxy in
-                GeometryReader { geometry in
-                    let plot = proxy.plotFrame.map { geometry[$0] } ?? geometry.frame(in: .local)
+            GeometryReader { geometry in
+                    let plot = CGRect(origin: .zero, size: geometry.size)
                     // Every curve drawn here, each as whole paths in screen points, so that a dash is the
                     // same length at any zoom and runs on unbroken along the curve; and drawn from the same
                     // view as the axes at every frame, so that they never part, moving or still.
-                    Canvas { context, _ in
-                        context.clip(to: Path(plot))
+                    Drawing(key: [xs.lowerBound, xs.upperBound, ys.lowerBound, ys.upperBound, Double(plot.width), Double(plot.height)], graph: graph.id) { context in
+                        var written = axes(context, plot, xs, ys), drawn = [[CGPoint]](repeating: [], count: graph.curves.count)
                         // Dashes grow and shrink with the curve, so that each stays on the same stretch of it
                         // as the graph is zoomed, and are halved or doubled in number when that would
                         // make them half as long again as they should be, or too short.
@@ -1143,9 +1592,18 @@ struct Plot: View {
                             let dash = style(i).dash.map { $0 * size }, opacity = style(i).opacity
                             func stroke(_ context: GraphicsContext, _ paths: [(path: Path, phase: CGFloat)], _ strength: Double) {
                                 for (path, phase) in paths {
+                                    do { path.forEach { if case .move(let p) = $0 { drawn[i].append(p) } else if case .line(let p) = $0 { drawn[i].append(p) } } }
                                     context.stroke(path, with: .color(Color.primary.opacity(opacity * strength)),
-                                                   style: StrokeStyle(lineWidth: 2, lineCap: .butt, lineJoin: .round, dash: dash, dashPhase: phase.remainder(dividingBy: max(1, dash.reduce(0, +)))))
+                                                   style: StrokeStyle(lineWidth: curve.asymptote ? 1.25 : 2.5, lineCap: .butt, lineJoin: .round, dash: dash, dashPhase: phase.remainder(dividingBy: max(1, dash.reduce(0, +)))))
                                 }
+                            }
+                            // A straight line, and its dashes even from end to end.
+                            if curve.asymptote, case .function(let f) = curve.shape {
+                                let ends = [xs.lowerBound, xs.upperBound].map { x in f(x).isFinite ? x : 0 }
+                                func at(_ x: Double) -> CGPoint { CGPoint(x: plot.minX + (x - xs.lowerBound) / span(xs) * plot.width, y: plot.minY + (ys.upperBound - (f(x).isFinite ? f(x) : f(x - 1e-9 * span(xs)))) / span(ys) * plot.height) }
+                                let (p, q, o) = (at(ends[0]), at(ends[1]), at(0))
+                                if ends[0] < ends[1] { stroke(context, [(Path { $0.move(to: p); for k in 1...60 { $0.addLine(to: CGPoint(x: p.x + (q.x - p.x) * CGFloat(k) / 60, y: p.y + (q.y - p.y) * CGFloat(k) / 60)) } }, hypot(p.x - o.x, p.y - o.y) * (p.x < o.x ? -1 : 1))], 1) }
+                                continue
                             }
                             guard case .function(let f) = curve.shape, let shading = Shading.of(f, xs, ys, width: Double(plot.width)) else {
                                 stroke(context, paths(curve.shape, plot, xs, ys, dashed: !dash.isEmpty), 1)
@@ -1170,8 +1628,13 @@ struct Plot: View {
                                 if stretch.lines > 0 { stroke(part, lined, stretch.lines) }
                             }
                         }
-                        if graph.points.count <= 4 { label(&context, plot, xs, ys) }
+                        dots(context, plot, xs, ys)
+                        if graph.points.count <= 4 { written += label(&context, plot, xs, ys, drawn, clearOf: written) }
+                        // Nor beside a point where two of them meet, where it would be the name of either.
+                        let meetings = graph.points.map { CGRect(x: plot.minX + (Double($0.x) - xs.lowerBound) / span(xs) * plot.width - 18, y: plot.minY + (ys.upperBound - Double($0.y)) / span(ys) * plot.height - 18, width: 36, height: 36) }
+                        name(context, plot, drawn, clearOf: written + meetings)
                     }
+                    .equatable()
                     .allowsHitTesting(false)
                     GraphInput(
                         onDrag: { translation in
@@ -1182,6 +1645,7 @@ struct Plot: View {
                         },
                         onDragEnd: { gestureStart = nil },
                         onZoom: { factor, point in
+                            halt()
                             // About the point under the pointer, which stays where it is, as in Desmos.
                             // From the latest view: pinch events can come faster than redraws.
                             let (cx, cy) = view ?? (xs, ys)
@@ -1189,85 +1653,199 @@ struct Plot: View {
                             let y = cy.upperBound - (point.y - plot.minY) / plot.height * span(cy)
                             view = (scale(cx, factor, about: x, x: true), scale(cy, factor, about: y, x: false))
                         },
-                        onReset: { glide(to: nil) })
-                    // Buttons to zoom about the middle, and to go back to the first view.
-                    ZoomControls(zoomIn: { zoom(0.6) }, zoomOut: { zoom(1 / 0.6) }, reset: { glide(to: nil) })
-                        .position(ZoomControls.place(in: plot))
+                        onReset: { glide(to: nil) },
+                        onGrab: { halt() },
+                        onFling: { velocity in
+                            let start = view ?? (xs, ys)
+                            momentum.start(velocity) { gone in
+                                view = (shift(start.x, -gone.width / plot.width * span(start.x)), shift(start.y, gone.height / plot.height * span(start.y)))
+                            }
+                        })
                     Color.clear
                         .onAppear { if plot.width > 0 { aspect = Double(plot.height / plot.width) } }
                         .onChange(of: plot.size) { _, size in if size.width > 0 { aspect = Double(size.height / size.width) } }
                         .allowsHitTesting(false)
-                }
             }
             .frame(height: 320)
+            .clipShape(UnevenRoundedRectangle(topLeadingRadius: Chrome.inner, topTrailingRadius: Chrome.inner, style: .continuous))
 
             HStack(spacing: 16) {
-                ForEach(Array(graph.curves.enumerated()), id: \.offset) { i, curve in legend(i, curve.label) }
-                Spacer()
-                ZoomControls.Hint()
+                ZoomControls.Hint().opacity(view == nil ? 1 : 0)
+                Spacer(minLength: 0)
+                ZoomControls(moved: view != nil, zoomIn: { zoom(0.6) }, zoomOut: { zoom(1 / 0.6) }, reset: { glide(to: nil) })
+            }
+            .padding(.leading, 14)
+            .padding(.trailing, 10)
+            .padding(.bottom, 10)
+        }
+    }
+
+    // The grid over the whole of the box, a line to every whole step and a fainter one between, and the
+    // numbers along the axes; along the edge, where an axis is out of sight.
+    // What is written is given back, for the points' labels to keep clear of; a number a curve runs through is left out.
+    private func axes(_ context: GraphicsContext, _ plot: CGRect, _ xs: ClosedRange<Double>, _ ys: ClosedRange<Double>) -> [CGRect] {
+        func across(_ x: Double) -> CGFloat { plot.minX + (x - xs.lowerBound) / span(xs) * plot.width }
+        func down(_ y: Double) -> CGFloat { plot.minY + (ys.upperBound - y) / span(ys) * plot.height }
+        func line(_ a: CGPoint, _ b: CGPoint) -> Path { Path { $0.move(to: a); $0.addLine(to: b) } }
+        func upright(_ x: CGFloat) -> Path { line(CGPoint(x: x, y: plot.minY), CGPoint(x: x, y: plot.maxY)) }
+        func level(_ y: CGFloat) -> Path { line(CGPoint(x: plot.minX, y: y), CGPoint(x: plot.maxX, y: y)) }
+        let h = Ticks(xs, over: plot.width, apart: 78), v = Ticks(ys, over: plot.height, apart: 58)
+        var fine = Path(), whole = Path()
+        for x in h.fine { fine.addPath(upright(across(x))) }
+        for y in v.fine { fine.addPath(level(down(y))) }
+        for x in h.values where x != 0 { whole.addPath(upright(across(x))) }
+        for y in v.values where y != 0 { whole.addPath(level(down(y))) }
+        context.stroke(fine, with: .color(.primary.opacity(0.045)), lineWidth: 0.5)
+        context.stroke(whole, with: .color(.primary.opacity(0.13)), lineWidth: 0.5)
+        var both = Path(); both.addPath(upright(across(0))); both.addPath(level(down(0)))
+        context.stroke(both, with: .color(.primary.opacity(0.5)), lineWidth: 1)
+
+        func text(_ s: String) -> GraphicsContext.ResolvedText { context.resolve(Text(s).font(.system(size: 11, weight: .medium).monospacedDigit()).foregroundStyle(.secondary)) }
+        let titled = graph.titles != nil, foot = plot.maxY - (titled ? 38 : 20), row = min(max(down(0) + 4, plot.minY + 6), foot)
+        var right = -CGFloat.infinity, written: [CGRect] = []
+        func write(_ s: GraphicsContext.ResolvedText, _ r: CGRect) {
+            guard !crossed(r.insetBy(dx: -1, dy: 1), plot, xs, ys) else { return }
+            context.draw(s, in: r); written.append(r)
+        }
+        for x in h.values where x != 0 {
+            let s = text(h.text(x)), size = s.measure(in: plot.size), at = across(x) - size.width / 2
+            guard at > plot.minX + 6, at + size.width < plot.maxX - 6, at > right + 8 else { continue }
+            write(s, CGRect(origin: CGPoint(x: at, y: row), size: size)); right = at + size.width
+        }
+        for y in v.values where y != 0 {
+            let s = text(v.text(y)), size = s.measure(in: plot.size), top = down(y) - size.height / 2
+            let left = min(max(across(0) - size.width - 6, plot.minX + 14), plot.maxX - size.width - 14)
+            // Clear of the corners, the titles, and the numbers across.
+            guard top > plot.minY + (titled ? 32 : 12), top + size.height < plot.maxY - 6, down(0) > plot.maxY || down(0) < plot.minY ? abs(top - row) > size.height : true else { continue }
+            write(s, CGRect(origin: CGPoint(x: left, y: top), size: size))
+        }
+        if plot.contains(CGPoint(x: across(0) - 12, y: row + 10)), plot.contains(CGPoint(x: across(0), y: down(0))) {
+            let s = text("0"), size = s.measure(in: plot.size)
+            write(s, CGRect(origin: CGPoint(x: across(0) - size.width - 6, y: row), size: size))
+        }
+        if let titles = graph.titles {
+            context.draw(text(titles.y), at: CGPoint(x: plot.minX + 16, y: plot.minY + 15), anchor: .topLeading)
+            context.draw(text(titles.x), at: CGPoint(x: plot.maxX - 14, y: plot.maxY - 4), anchor: .bottomTrailing)
+        }
+        return written
+    }
+
+    // The marked points, over the curves: a dot with the panel's dark round it, so that it stands off the line.
+    private func dots(_ context: GraphicsContext, _ plot: CGRect, _ xs: ClosedRange<Double>, _ ys: ClosedRange<Double>) {
+        for p in graph.points where xs.contains(Double(p.x)) && ys.contains(Double(p.y)) {
+            let c = CGPoint(x: plot.minX + (Double(p.x) - xs.lowerBound) / span(xs) * plot.width, y: plot.minY + (ys.upperBound - Double(p.y)) / span(ys) * plot.height)
+            context.fill(Path(ellipseIn: CGRect(x: c.x - 6.5, y: c.y - 6.5, width: 13, height: 13)), with: .style(.background))
+            context.fill(Path(ellipseIn: CGRect(x: c.x - 4.5, y: c.y - 4.5, width: 9, height: 9)), with: .color(.primary))
+        }
+    }
+
+    // Whether a curve runs through the rectangle: at one of its points, or from above it to below.
+    private func crossed(_ r: CGRect, _ plot: CGRect, _ xs: ClosedRange<Double>, _ ys: ClosedRange<Double>) -> Bool {
+        func place(_ x: Double, _ y: Double) -> CGPoint {
+            CGPoint(x: plot.minX + (x - xs.lowerBound) / span(xs) * plot.width, y: plot.minY + (ys.upperBound - y) / span(ys) * plot.height)
+        }
+        for curve in graph.curves {
+            switch curve.shape {
+            case .vertical(let x):
+                if (r.minX...r.maxX).contains(place(x, 0).x) { return true }
+            case .function(let f):
+                var above = false, below = false
+                for k in 0...12 {
+                    let x = xs.lowerBound + (r.minX + r.width * CGFloat(k) / 12 - plot.minX) / plot.width * span(xs)
+                    let y = place(x, f(x)).y
+                    guard y.isFinite else { continue }
+                    if y < r.minY - 2 { above = true } else if y > r.maxY + 2 { below = true } else { return true }
+                }
+                if above && below { return true }
+            case .implicit, .samples:
+                break
             }
         }
+        return false
     }
 
     // Each marked point's coordinates beside it: up and to the right for choice, and otherwise
     // whichever corner is clear of the other labels, the other points and the curves, or a line
     // further up. One with nowhere clear to go is left out rather than written over another.
-    private func label(_ context: inout GraphicsContext, _ plot: CGRect, _ xs: ClosedRange<Double>, _ ys: ClosedRange<Double>) {
+    private func label(_ context: inout GraphicsContext, _ plot: CGRect, _ xs: ClosedRange<Double>, _ ys: ClosedRange<Double>, _ drawn: [[CGPoint]], clearOf written: [CGRect]) -> [CGRect] {
         func place(_ x: Double, _ y: Double) -> CGPoint {
             CGPoint(x: plot.minX + (x - xs.lowerBound) / span(xs) * plot.width, y: plot.minY + (ys.upperBound - y) / span(ys) * plot.height)
         }
-        // Whether a curve runs through the rectangle: at one of its points, or from above it to below.
-        func crossed(_ r: CGRect) -> Bool {
-            for curve in graph.curves {
-                switch curve.shape {
-                case .vertical(let x):
-                    if (r.minX...r.maxX).contains(place(x, 0).x) { return true }
-                case .function(let f):
-                    var above = false, below = false
-                    for k in 0...12 {
-                        let x = xs.lowerBound + (r.minX + r.width * CGFloat(k) / 12 - plot.minX) / plot.width * span(xs)
-                        let y = place(x, f(x)).y
-                        guard y.isFinite else { continue }
-                        if y < r.minY - 2 { above = true } else if y > r.maxY + 2 { below = true } else { return true }
-                    }
-                    if above && below { return true }
-                case .implicit, .samples:
-                    break
-                }
-            }
-            return false
-        }
         let marks = graph.points.map { place(Double($0.x), Double($0.y)) }
-        var taken: [CGRect] = []
+        var taken = written
         for (i, point) in graph.points.enumerated().sorted(by: { $0.element.x < $1.element.x }) where plot.contains(marks[i]) {
-            let text = context.resolve(Text("(" + decimal(Double(point.x)) + ", " + decimal(Double(point.y)) + ")")
-                .font(.system(size: 11).monospacedDigit()).foregroundStyle(.secondary))
-            let size = text.measure(in: plot.size), gap: CGFloat = 7, at = marks[i]
-            // To the right or left, above or below, and the upper two again a line higher.
-            let corners: [(right: Bool, up: Bool, lift: CGFloat)] = [(true, true, 0), (false, true, 0), (true, false, 0), (false, false, 0),
-                                                                      (true, true, 1), (false, true, 1)]
-            let places = corners.map { corner in
-                CGRect(x: corner.right ? at.x + gap : at.x - gap - size.width,
-                       y: (corner.up ? at.y - gap - size.height : at.y + gap) - corner.lift * (size.height + 3),
-                       width: size.width, height: size.height)
-            }
-            func clear(_ r: CGRect, ofCurves: Bool) -> Bool {
+            // To three places, as near as is read off a graph; the working has the rest.
+            func short(_ v: Double) -> String { abs(v) >= 0.01 && abs(v) < 1e5 ? decimal((v * 1000).rounded() / 1000) : decimal(v) }
+            let text = context.resolve(Text("(" + short(Double(point.x)) + ", " + short(Double(point.y)) + ")")
+                .font(.system(size: 12, weight: .medium).monospacedDigit()).foregroundStyle(.primary))
+            let size = text.measure(in: plot.size), gap: CGFloat = 9, at = marks[i]
+            // At a corner of it, then square to a side of it, then the same a little further off. Away from another
+            // point close by, whose own it might be taken for.
+            let crowded = marks.enumerated().contains { $0.offset != i && $0.element.x > at.x && $0.element.x - at.x < size.width + 2 * gap && abs($0.element.y - at.y) < 40 }
+            let (near, far) = crowded ? (at.x - gap - size.width, at.x + gap) : (at.x + gap, at.x - gap - size.width)
+            let (above, below, level, middle) = (at.y - gap - size.height, at.y + gap, at.y - size.height / 2, at.x - size.width / 2)
+            let first: [(CGFloat, CGFloat)] = [(near, above), (near, below), (far, above), (far, below), (near + (crowded ? -4 : 4), level), (far + (crowded ? 4 : -4), level), (middle, above - 3), (middle, below + 3)]
+            let places = (first + first.map { x, y in (x + (x < middle ? -9 : x > middle ? 9 : 0), y + (y < level ? -15 : y > level ? 15 : 0)) }).map { CGRect(origin: CGPoint(x: $0.0, y: $0.1), size: size) }
+            let asked = zip(drawn, graph.curves).filter { !$0.1.asymptote }.map(\.0)
+            func clear(_ r: CGRect, of curves: [[CGPoint]]) -> Bool {
                 plot.contains(r) && !taken.contains { $0.insetBy(dx: -3, dy: -1).intersects(r) }
                     && !marks.enumerated().contains { $0.offset != i && r.insetBy(dx: -7, dy: -7).contains($0.element) }
-                    && !(ofCurves && crossed(r))
+                    && !Plot.runs(curves, through: r.insetBy(dx: -2, dy: 0))
             }
-            guard let rect = places.first(where: { clear($0, ofCurves: true) }) ?? places.first(where: { clear($0, ofCurves: false) }) else { continue }
+            guard let rect = places.first(where: { clear($0, of: drawn) }) ?? places.first(where: { clear($0, of: asked) }) ?? places.first(where: { clear($0, of: []) }) else { continue }
             taken.append(rect)
             context.draw(text, in: rect)
         }
+        return taken
     }
 
-    private func legend(_ i: Int, _ math: Math) -> some View {
-        HStack(spacing: 6) {
-            Path { $0.move(to: CGPoint(x: 0, y: 1)); $0.addLine(to: CGPoint(x: 18, y: 1)) }
-                .stroke(Color.primary.opacity(style(i).opacity), style: StrokeStyle(lineWidth: 2, dash: style(i).dash))
-                .frame(width: 18, height: 2)
-            MathText(math: math, size: 12).fixedSize()
+    // Whether any of the curves, as they were drawn, passes through the rectangle: any stretch between two of its
+    // points, cut to the rectangle's sides one after another, that has something left.
+    private static func runs(_ drawn: [[CGPoint]], through r: CGRect) -> Bool {
+        drawn.contains { line in
+            zip(line, line.dropFirst()).contains { a, b in
+                let d = CGVector(dx: b.x - a.x, dy: b.y - a.y)
+                // From the end of one branch to the start of the next is no part of the curve.
+                guard hypot(d.dx, d.dy) < 900, max(a.x, b.x) >= r.minX, min(a.x, b.x) <= r.maxX, max(a.y, b.y) >= r.minY, min(a.y, b.y) <= r.maxY else { return false }
+                var (t0, t1) = (CGFloat(0), CGFloat(1))
+                for (p, q) in [(-d.dx, a.x - r.minX), (d.dx, r.maxX - a.x), (-d.dy, a.y - r.minY), (d.dy, r.maxY - a.y)] {
+                    if p == 0 { if q < 0 { return false } } else if p < 0 { t0 = max(t0, q / p) } else { t1 = min(t1, q / p) }
+                }
+                return t0 <= t1
+            }
+        }
+    }
+
+    // Each curve's name written beside it, as on a drawing by hand, and not in a key to be looked up; towards the
+    // right for choice, and clear of every curve and of what is written already. One alone needs no name: it is
+    // what was typed. The x axis, y = 0, has the line itself to say so.
+    private func name(_ context: GraphicsContext, _ plot: CGRect, _ drawn: [[CGPoint]], clearOf written: [CGRect]) {
+        let several = graph.curves.filter { !$0.asymptote }.count > 1
+        var taken = written
+        let inside = plot.insetBy(dx: 8, dy: 6)
+        for (i, curve) in graph.curves.enumerated() where curve.asymptote || (several && curve.label.plain != "y = 0") {
+            let text = context.resolve(Text(curve.label.plain).font(.system(size: 13, weight: .medium)).foregroundStyle(Color.primary.opacity(style(i).opacity)))
+            let size = text.measure(in: plot.size), points = drawn[i].filter(inside.contains)
+            var upright: CGFloat?
+            if case .vertical = curve.shape { upright = drawn[i].first?.x }
+            func clear(_ r: CGRect) -> Bool {
+                let room = r.insetBy(dx: -4, dy: -2)
+                return inside.contains(r) && !taken.contains { $0.intersects(room) } && !Plot.runs(drawn, through: room)
+            }
+            // From the right end of it inwards, or from the left where it stops short of the right,
+            // on whichever side there is room.
+            let shares = Array(stride(from: 0.94, through: 0.04, by: -0.06)), short = upright == nil && (points.map(\.x).max() ?? 0) < plot.minX + plot.width * 0.8 && (points.map(\.x).min() ?? 0) < plot.minX + plot.width * 0.1
+            search: for share in short ? shares.reversed() : shares {
+                guard let p = upright.map({ CGPoint(x: $0, y: plot.minY + plot.height * (1 - share)) }) ?? points.min(by: { abs($0.x - (plot.minX + plot.width * share)) < abs($1.x - (plot.minX + plot.width * share)) }) else { break }
+                if upright == nil, abs(p.x - (plot.minX + plot.width * share)) > plot.width * 0.05 { continue }   // no part of it there
+                for (dx, dy) in [(-size.width - 9, -size.height - 5), (9, 5), (9, -size.height - 5), (-size.width - 9, 5), (-size.width / 2, -size.height - 9), (-size.width / 2, 9)] {
+                    let rect = CGRect(origin: CGPoint(x: p.x + dx, y: p.y + dy), size: size)
+                    guard clear(rect) else { continue }
+                    context.draw(text, in: rect)
+                    taken.append(rect)
+                    break search
+                }
+            }
         }
     }
 
@@ -1282,9 +1860,16 @@ struct Plot: View {
     // each frame: everything (axes, curves, points) is drawn from it, so all move together. SwiftUI's own
     // animation would tween the axes and the points while the curves jumped.
     @State private var glides = 0
+    @State private var momentum = Momentum()
+    // Taken hold of: a glide or a throw under way gives way at once, where it is.
+    private func halt() {
+        glides += 1
+        momentum.stop()
+    }
     private func glide(to target: (x: ClosedRange<Double>, y: ClosedRange<Double>)?) {
         let from = view ?? initial(), to = target ?? initial()
-        glides += 1
+        halt()
+        guard !Motion.reduced else { view = target; return }
         let mine = glides, start = Date(), duration = 0.3
         func mix(_ a: ClosedRange<Double>, _ b: ClosedRange<Double>, _ e: Double) -> ClosedRange<Double> {
             (a.lowerBound + (b.lowerBound - a.lowerBound) * e)...(a.upperBound + (b.upperBound - a.upperBound) * e)
@@ -1441,10 +2026,28 @@ struct Plot: View {
     }
 }
 
-extension View {
-    // A chart's axis titles, where it has them; none, and no room kept for them, where it has not.
-    @ViewBuilder func axisTitles(_ titles: (x: String, y: String)?) -> some View {
-        if let titles { chartXAxisLabel(titles.x).chartYAxisLabel(titles.y) } else { self }
+// Where the lines of a grid go, and what is written at them: a whole step of 1, 2 or 5 and a power of ten,
+// as near as may be to so many points apart, and four or five fainter to each.
+struct Ticks {
+    let step: Double
+    private(set) var values: [Double] = [], fine: [Double] = []
+
+    init(_ r: ClosedRange<Double>, over length: CGFloat, apart: CGFloat) {
+        let least = (r.upperBound - r.lowerBound) * Double(apart) / Double(max(length, 1)), ten = pow(10, floor(log10(max(least, .leastNormalMagnitude))))
+        let k: Double = least <= ten ? 1 : least <= 2 * ten ? 2 : least <= 5 * ten ? 5 : 10
+        step = k * ten
+        // Too near together, so far out, for one to be told from the next.
+        guard step.isFinite, step > 0, max(abs(r.lowerBound), abs(r.upperBound)) / step < 1e12 else { return }
+        let parts: Double = k == 2 ? 4 : 5
+        for i in stride(from: ceil(r.lowerBound / step), through: floor(r.upperBound / step), by: 1) { values.append(i * step) }
+        for i in stride(from: ceil(r.lowerBound / step * parts), through: floor(r.upperBound / step * parts), by: 1) where i.remainder(dividingBy: parts) != 0 { fine.append(i * step / parts) }
+    }
+
+    // All to as many places as the step needs: 0.5, 1.0, 1.5.
+    func text(_ v: Double) -> String {
+        let places = max(0, Int(-floor(log10(step) + 1e-9)))
+        guard abs(v) < 1e6, places <= 6 else { return decimal(v) }
+        return String(format: "%.\(places)f", v).replacingOccurrences(of: "-", with: "−")
     }
 }
 
@@ -1457,6 +2060,8 @@ struct ZoomableDiagram<Content: View>: View {
     @State private var zoom: CGFloat = 1
     @State private var offset: CGSize = .zero     // the drawing's top left from the box's: zero or less
     @State private var dragStart: CGSize?
+    @State private var momentum = Momentum()
+    @State private var box = CGSize.zero          // as drawn, without the line under it
 
     var body: some View {
         GeometryReader { geometry in
@@ -1473,20 +2078,41 @@ struct ZoomableDiagram<Content: View>: View {
                            },
                            onDragEnd: { dragStart = nil },
                            onZoom: { factor, point in zoom(by: 1 / factor, about: point, size) },
-                           onReset: { withAnimation(.smooth(duration: 0.3)) { zoom = 1; offset = .zero } })
-                ZoomControls(zoomIn: { withAnimation(.smooth(duration: 0.2)) { zoom(by: 1 / 0.6, about: CGPoint(x: size.width / 2, y: size.height / 2), size) } },
-                             zoomOut: { withAnimation(.smooth(duration: 0.2)) { zoom(by: 0.6, about: CGPoint(x: size.width / 2, y: size.height / 2), size) } },
-                             reset: { withAnimation(.smooth(duration: 0.3)) { zoom = 1; offset = .zero } })
-                    .position(ZoomControls.place(in: CGRect(origin: .zero, size: size)))
+                           onReset: { whole() },
+                           onGrab: { momentum.stop() },
+                           onFling: { velocity in
+                               let start = offset
+                               momentum.start(velocity) { gone in
+                                   offset = kept(CGSize(width: start.width + gone.width, height: start.height + gone.height), size, zoom)
+                               }
+                           })
             }
             .frame(width: size.width, height: size.height, alignment: .topLeading)
             .clipped()
         }
-        .safeAreaInset(edge: .bottom, spacing: 8) { HStack { Spacer(); ZoomControls.Hint() } }
+        .onGeometryChange(for: CGSize.self) { $0.size } action: { box = $0 }
+        .safeAreaInset(edge: .bottom, spacing: 8) {
+            HStack(spacing: 12) {
+                ZoomControls.Hint()
+                Spacer(minLength: 0)
+                ZoomControls(moved: zoom != 1 || offset != .zero, zoomIn: { step(1 / 0.6) }, zoomOut: { step(0.6) }, reset: { whole() })
+            }
+        }
+    }
+
+    // About the middle of what is in view.
+    private func step(_ k: CGFloat) {
+        withAnimation(Motion.reduced ? nil : .smooth(duration: 0.2)) { zoom(by: k, about: CGPoint(x: box.width / 2, y: box.height / 2), box) }
+    }
+
+    private func whole() {
+        momentum.stop()
+        withAnimation(Motion.reduced ? nil : .smooth(duration: 0.3)) { zoom = 1; offset = .zero }
     }
 
     // From the whole to eight times it, about the point given, which stays where it is.
     private func zoom(by k: CGFloat, about point: CGPoint, _ size: CGSize) {
+        momentum.stop()
         let next = min(max(zoom * k, 1), 8), actual = next / zoom
         let moved = CGSize(width: point.x - (point.x - offset.width) * actual, height: point.y - (point.y - offset.height) * actual)
         zoom = next
@@ -1500,48 +2126,59 @@ struct ZoomableDiagram<Content: View>: View {
 
 }
 
-// The zoom buttons every graph and drawing has, alike and in the same place on each, at the top right
-// of what is drawn: in, out, and back to the first view; and the one line, under it, saying how to move
-// about. The graph, the colour diagram and Astronomy's drawings all use these, so that each is worked
+// The zoom buttons every graph and drawing has, alike and in the same place on each, under what is
+// drawn at the right, where they cover none of it: out, in, and, once it has been moved, back to the first
+// view; and beside them the one line saying how to move about. The graph, the colour diagram and Astronomy's drawings all use these, so that each is worked
 // the same way.
 struct ZoomControls: View {
+    var moved = true          // whether there is a first view to go back to
     let zoomIn: () -> Void
     let zoomOut: () -> Void
     let reset: () -> Void
 
-    static let hint = "Drag to move · Pinch or + and − to zoom · Double-click to go back"
-    // Where the buttons' middle goes within what is drawn.
-    static func place(in rect: CGRect) -> CGPoint { CGPoint(x: rect.maxX - 20, y: rect.minY + 50) }
+    static let hint = "Drag to move · Pinch to zoom"
+    static let short = "Drag · Pinch"
 
     var body: some View {
-        VStack(spacing: 0) {
-            button("plus", "Zoom in", zoomIn)
-            Divider().frame(width: 22)
-            button("minus", "Zoom out", zoomOut)
-            Divider().frame(width: 22)
-            button("arrow.counterclockwise", "Back to the first view", reset)
+        HStack(spacing: 6) {
+            if moved { button("arrow.counterclockwise", "Back to the first view (double-click)", reset).background(Capsule().fill(.quaternary)) }
+            HStack(spacing: 0) {
+                button("minus", "Zoom out", zoomOut)
+                button("plus", "Zoom in", zoomIn)
+            }
+            .background(Capsule().fill(.quaternary))
         }
-        .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(.regularMaterial))
-        .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(Color.primary.opacity(0.12), lineWidth: 0.5))
+        .fixedSize()
     }
 
     private func button(_ symbol: String, _ help: String, _ action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Image(systemName: symbol).font(.system(size: 12, weight: .semibold)).frame(width: 28, height: 26).contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .foregroundStyle(.secondary)
-        .help(help)
+        Button(action: action) { Image(systemName: symbol) }.buttonStyle(ZoomButton()).help(help).accessibilityLabel(help)
     }
 
-    // The line saying how, with whatever else a drawing can do before it: Click a colour for its xyY · Drag to move ….
+    private struct ZoomButton: ButtonStyle {
+        func makeBody(configuration: Configuration) -> some View {
+            configuration.label.font(.system(size: 12, weight: .semibold)).foregroundStyle(.primary)
+                .frame(width: 34, height: 28)
+                .background(Capsule().fill(Color.primary.opacity(configuration.isPressed ? 0.18 : 0)))
+                .contentShape(Rectangle())
+        }
+    }
+
+    // The line saying how, with whatever else a drawing can do before it: Click a colour for its xyY · Drag to move …;
+    // in few words where there is no room for it on one line.
     struct Hint: View {
         var before: [String] = []
+        var hint = ZoomControls.hint
         var body: some View {
-            Text((before + [ZoomControls.hint]).joined(separator: " · "))
-                .font(.system(size: 11))
-                .foregroundStyle(.tertiary)
-                .fixedSize(horizontal: false, vertical: true)
+            ViewThatFits(in: .horizontal) {
+                line(before + [hint]).lineLimit(1)
+                if hint == ZoomControls.hint { line(before + [ZoomControls.short]).lineLimit(1) } else { line([hint]).lineLimit(1) }
+                if !before.isEmpty { line(before).lineLimit(1) }
+                if before.isEmpty { Color.clear.frame(width: 0, height: 0) } else { line(before + [hint == ZoomControls.hint ? ZoomControls.short : hint]).fixedSize(horizontal: false, vertical: true) }
+            }
+        }
+        private func line(_ parts: [String]) -> some View {
+            Text(parts.joined(separator: " · ")).font(.system(size: 11)).foregroundStyle(.secondary)
         }
     }
 }

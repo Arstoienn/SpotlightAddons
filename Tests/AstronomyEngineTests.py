@@ -42,6 +42,8 @@ class AstronomyEngineTests(unittest.TestCase):
         for text in ('2026-12-29T12:00:00','2026-12-29','8 pm2','J2000'): self.assertIsNone(e.local_time(text),text)
         named=e.run('sky_map(taipei,2026-12-29 8pm)'); written=e.run('sky_map(taipei,"2026-12-29T12:00:00")')
         self.assertEqual(named['diagram'],written['diagram']); self.assertEqual(named['result']['at_local'],'2026-12-29T20:00:00')
+        self.assertEqual(named['headline'],'5 of 14 above the horizon'); self.assertEqual(named['caption'],'Taipei, 29 December 2026, 20:00 · dark')
+        self.assertIn({'name':'Saturn','value':'52° up, in the south-west'},named['working']['results'])
         self.assertTrue(e.run('moon_phase(now)')['ok']); self.assertTrue(e.run('distance(earth,mars,at=tomorrow 8pm)')['ok'])
         with self.assertRaises(ValueError): e.run('sky_map(taipei,25:00)')
     def test_places(self):

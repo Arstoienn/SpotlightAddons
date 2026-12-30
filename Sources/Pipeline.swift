@@ -118,6 +118,9 @@ extension Solver {
         case .moment(let moment):
             answer = Answer(moment.solution, details: { moment.details }, copy: { moment.copyText }, values: { moment.value.map { [$0] } ?? [] })
         case .fit(let fit): answer = Answer(fit.solution, details: { fit.details }, copy: { fit.copyText }, values: { [] })
+        case .unfinished(let u): answer = Answer(u.solution, details: { u.details }, copy: { u.copyText }, values: { [] })
+        case .algebraicFraction(let f): answer = Answer(f.solution, details: { f.details }, copy: { f.copyText }, values: { [] })
+        case .lookup(let l): answer = Answer(l.solution, details: { l.details }, copy: { l.copyText }, values: { [] })
         case .digest(let hash): answer = Answer(hash.solution, details: { hash.details }, copy: { hash.written }, values: { [] })
         case .circuit(let circuit):
             answer = Answer(circuit.solution, details: { circuit.details }, copy: { circuit.copyText }, values: { [] })

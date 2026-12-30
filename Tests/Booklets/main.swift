@@ -58,6 +58,14 @@ func complexParts(_ text: String) -> (Double, Double)? {
     var split = s.index(before: s.endIndex)
     while split > s.startIndex, !"+-".contains(s[split]) || s[s.index(before: split)] == "e" { split = s.index(before: split) }
     let (realText, imaginaryText) = (String(s[..<split]), String(s[split...]))
+    // √3 i, and 1/2 + √3/2 i: a root, over a number or not.
+    func rooted(_ s: String) -> Double? {
+        guard let r = s.firstIndex(of: "√") else { return nil }
+        let front = String(s[..<r]).replacingOccurrences(of: "+", with: ""), parts = s[s.index(after: r)...].split(separator: "/").compactMap { Double($0) }
+        guard let under = parts.first else { return nil }
+        return (front.isEmpty ? 1 : front == "-" ? -1 : Double(front) ?? .nan) * under.squareRoot() / (parts.count > 1 ? parts[1] : 1)
+    }
+    if let re = rooted(realText) ?? numbers(realText).first ?? Optional(0), let im = rooted(imaginaryText) { return (re, im) }
     let imaginary = imaginaryText == "+" || imaginaryText.isEmpty ? 1 : imaginaryText == "-" ? -1 : numbers(imaginaryText).first ?? .nan
     return (numbers(realText).first ?? 0, imaginary)
 }

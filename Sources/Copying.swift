@@ -38,38 +38,64 @@ import SwiftUI
 // SwiftUI button would not get its click, so the click is taken in AppKit.
 struct CopyButton: View {
     private var copying = Copying.shared
+    @State private var pressed = false
 
     var body: some View {
         if copying.available {
-            HStack(spacing: 5) {
-                Image(systemName: copying.isCommand ? "keyboard" : copying.isPlace ? "folder" : copying.done ? "checkmark" : "doc.on.doc")
-                    .font(.system(size: 13, weight: .medium))
-                if copying.done { Text("Copied").font(.system(size: 12, weight: .medium)) }
-            }
-            .foregroundStyle(.secondary)
+            CopyMark(symbol: copying.isCommand ? "keyboard" : copying.isPlace ? "folder" : "doc.on.doc", done: copying.done)
             .frame(minWidth: 30, minHeight: 30)
             .padding(.horizontal, 6)
             .contentShape(Rectangle())
-            .overlay(ClickTarget { copying.copy() })
+            .opacity(pressed ? 0.5 : 1)
+            .animation(Motion.shade(pressed), value: pressed)
+            .animation(.easeOut(duration: 0.15), value: copying.done)
+            .overlay(ClickTarget(pressed: $pressed) { copying.copy() })
             .help(copying.isCommand ? "Type in Terminal, without running it" : copying.isPlace ? "Show in Finder" : "Copy the answer")
             .padding(.trailing, 12)
         }
     }
 }
 
+// The sign beside what can be copied, and the tick in its place once it has been. It is as large the one way as the
+// other: were it to widen, the text beside it would be broken into lines anew each time it was copied.
+struct CopyMark: View {
+    var symbol = "doc.on.doc"
+    let done: Bool
+    var body: some View {
+        Image(systemName: done ? "checkmark" : symbol)
+            .font(.system(size: 13, weight: .medium))
+            .contentTransition(.symbolEffect(.replace))
+            .foregroundStyle(done ? AnyShapeStyle(.primary) : AnyShapeStyle(.secondary))
+            .frame(width: 18, height: 18)
+            .accessibilityLabel(done ? "Copied" : "Copy")
+    }
+}
+
 struct ClickTarget: NSViewRepresentable {
+    var pressed: Binding<Bool>? = nil   // told as the button goes down, so that it shows at once
     var action: () -> Void
 
+    init(pressed: Binding<Bool>? = nil, _ action: @escaping () -> Void) {
+        self.pressed = pressed
+        self.action = action
+    }
+
     func makeNSView(context: Context) -> ClickTargetView { ClickTargetView() }
-    func updateNSView(_ view: ClickTargetView, context: Context) { view.action = action }
+    func updateNSView(_ view: ClickTargetView, context: Context) {
+        view.action = action
+        view.onPress = { down in if let pressed, pressed.wrappedValue != down { pressed.wrappedValue = down } }
+    }
 }
 
 final class ClickTargetView: NSView {
     var action: () -> Void = {}
+    var onPress: (Bool) -> Void = { _ in }
 
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
-    override func mouseDown(with event: NSEvent) {}
+    override func mouseDown(with event: NSEvent) { onPress(true) }
+    override func mouseDragged(with event: NSEvent) { onPress(bounds.contains(convert(event.locationInWindow, from: nil))) }
     override func mouseUp(with event: NSEvent) {
+        onPress(false)
         if bounds.contains(convert(event.locationInWindow, from: nil)) { action() }
     }
 }

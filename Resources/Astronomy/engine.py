@@ -49,6 +49,9 @@ class Output:
     notes: list=field(default_factory=list)
     uncertainty: object=None
     intermediates: dict=field(default_factory=dict)
+    headline: str=''            # the card's line, where the values by themselves say little
+    caption: str=''             # and the line under it
+    rows: list=field(default_factory=list)   # (name, value) for the panel, in place of the fields of the value
 
 # Arguments that are one of a few words: completion offers exactly these, and the function refuses others.
 CHOICES={
@@ -478,7 +481,23 @@ def sky_map(observer,at):
         p=position(b,at,observer); points.append({'label':b,'az':p['azimuth'].rad,'alt':p['altitude'].rad})
     where=place(observer); seen={'at_UTC':date(at).isot}
     if where: seen['at_local']=date(at).utc.to_datetime(timezone.utc).astimezone(ZoneInfo(where['zone'])).strftime('%Y-%m-%dT%H:%M:%S')
-    return Output({**seen,'frame':'Topocentric vacuum AltAz','objects':points},diagram={'kind':'sky','points':points})
+    moment_=date(at).utc.to_datetime(timezone.utc); local=moment_.astimezone(ZoneInfo(where['zone'])) if where else moment_
+    said=f"{local.day} {local:%B %Y}, {local:%H:%M}"+('' if where else ' UTC')
+    ways=['north','north-east','east','south-east','south','south-west','west','north-west']
+    called={'alpha_centauri':'Alpha Centauri','proxima':'Proxima Centauri'}
+    def name(p): return called.get(p['label'],p['label'].capitalize())
+    def spot(p):
+        height=math.degrees(p['alt'])
+        return 'Almost overhead' if height>80 else f"{height:.0f}° up, in the {ways[round(math.degrees(p['az'])/45)%8]}"
+    up=sorted((p for p in points if p['alt']>0),key=lambda p:-p['alt']); down=[p for p in points if p['alt']<=0]
+    sun=math.degrees(next(p['alt'] for p in points if p['label']=='sun'))
+    light='Daylight' if sun>0 else 'Twilight' if sun>-12 else 'Dark'
+    rows=[('Place',f"{where['name']}, {where['country']}" if where and where['name']!=where['country'] else where['name'] if where else 'By coordinates'),('Time',said),
+          ('Sky',{'Daylight':'Daylight: only the Moon, and Venus at its brightest, can be seen','Twilight':'Twilight: only the brighter planets and stars can be seen','Dark':'Dark'}[light])]
+    rows+=[(name(p),spot(p)) for p in up]
+    if down: rows.append(('Below the horizon',', '.join(name(p) for p in down)))
+    return Output({**seen,'frame':'Topocentric vacuum AltAz','objects':points},diagram={'kind':'sky','points':points},
+        headline=f"{len(up)} of {len(points)} above the horizon",caption=(f"{where['name']}, " if where else '')+said+' · '+light.lower(),rows=rows)
 
 def separation_events(b1,b2,span,opposite=False):
     start,end=datespan(span); grid=np.linspace(start.jd,end.jd,min(1200,max(40,int((end-start).jd*4))))
@@ -883,7 +902,8 @@ def run(text):
         results=[{'name':key,'value':working_value(item)} for key,item in list(result.value.items())[:12]]
         if len(result.value)>12:
             results.append({'name':'','value':f'{len(result.value)-12} more fields in the copied result'})
-    payload={'ok':True,'method':meta['name'],'summary':shown,'value':value,'unit':unit,'result':clean(result.value),
+    if result.rows: results=[{'name':key,'value':value} for key,value in result.rows]
+    payload={'ok':True,'method':meta['name'],'summary':shown,'headline':result.headline or None,'caption':result.caption or None,'value':value,'unit':unit,'result':clean(result.value),
       'uncertainty':clean(result.uncertainty),'model':meta['model'].replace('JPL DE440s',EPHEMERIS_NAME),'source':meta['source'],'notes':result.notes,
       'working':{'inputs':inputs,'formula':formula,'constants':constants,'intermediates':intermediate,'results':results,'values':used,
                  'si':si_value,'si_unit':si_unit},

@@ -260,7 +260,38 @@ struct Colour {
         return colour
     }
 
+    // As it is written; and failing that, with hex that has lost its #: FF0000 + 0000FF.
     private static func unchecked(_ input: String) -> Colour? {
+        let written = reading(input, bare: false)
+        if let written, case .invalid = written.kind {} else if written != nil { return written }
+        guard isMeant(input), let bare = reading(input, bare: true) else { return written }
+        // Of one alone, and wrongly used, there is no telling: 12abcd + 3 is algebra.
+        if case .invalid = bare.kind, tokens(input).filter({ $0.wholeMatch(of: digits) != nil }).count < 2 { return written }
+        return bare
+    }
+
+    private static let digits = #/[0-9A-Fa-f]{6}(?:[0-9A-Fa-f]{2})?/#
+    private static func tokens(_ text: String) -> [Substring] { text.split { !($0.isASCII && ($0.isLetter || $0.isNumber)) } }
+
+    // Whether six digits in what is typed are a colour's and no number: where something in it can be nothing else.
+    // 100000 + 200000 is a sum, facade a word, 1e5000 a power of ten, 12345F a temperature, 1000cd a light and 3dec26 a day.
+    private static func isMeant(_ text: String) -> Bool {
+        if text.contains("#") { return true }
+        let lower = text.lowercased().trimmingCharacters(in: .whitespaces)
+        if lower.range(of: "^(colou?r\\s|(mix|gradient|deltae|δe|contrast)\\()|\\s(to|in|as)\\s+(rgba?|hsla?|hsb|hsv|cmyk|display-p3|p3|rec2020|lab|lch|oklab|oklch|xyy)$", options: .regularExpression) != nil { return true }
+        return tokens(text).contains { token in
+            guard token.wholeMatch(of: digits) != nil, Double(token) == nil else { return false }
+            guard token.contains(where: \.isNumber) else { return Set(token.lowercased()).count == 1 }   // FFFFFF
+            return token.wholeMatch(of: #/[1-9][0-9]*(?:[ACFacf]|cd|dB|ac)|[0-9]{1,2}(?i:dec|feb)[0-9]+/#) == nil
+        }
+    }
+
+    // bare: hex without its # is read as a colour too.
+    private static func reading(_ input: String, bare: Bool) -> Colour? {
+        func read(_ word: String) -> Result<(RGBA, Format), Refusal>? {
+            let word = word.trimmingCharacters(in: .whitespaces)
+            return Colour.read(bare && word.wholeMatch(of: digits) != nil ? "#" + word : word)
+        }
         let text = input.trimmingCharacters(in: .whitespaces)
         let lower = text.lowercased()
         // mix(a, b[, share]), interpolate(a, b, t), gradient(a, b[, n]), deltaE(a, b) and contrast(a, b).
@@ -303,7 +334,7 @@ struct Colour {
             }
         }
         // red + blue, white − red, red × 2, red ÷ 2, red × blue: light reckoned with, channel by channel.
-        if let reckoned = arithmetic(text) { return reckoned }
+        if let reckoned = arithmetic(text, read) { return reckoned }
         // "… to hsl", "… in hex", "… as cmyk": the way the answer is to be written.
         var body = text, asked: Format?
         let ways = "hex|rgba?|hsla?|hsb|hsv|cmyk|name|display-p3|p3|rec2020|lab|lch|oklab|oklch|xyy"
@@ -323,7 +354,7 @@ struct Colour {
 
     // An expression of colours and numbers: + and − between colours, × and ÷ by numbers or × between
     // colours, in brackets or not. nil unless it has an operation and a colour in it.
-    private static func arithmetic(_ text: String) -> Colour? {
+    private static func arithmetic(_ text: String, _ read: (String) -> Result<(RGBA, Format), Refusal>?) -> Colour? {
         let chars = Array(text)
         var at = 0, inputs: [RGBA] = [], refusal: String?, names = 0
         func skip() { while at < chars.count, chars[at] == " " { at += 1 } }
@@ -370,9 +401,10 @@ struct Colour {
                 at += 1
             }
             word = word.trimmingCharacters(in: .whitespaces)
-            if let v = Double(word) { return .number(v) }
+            let found = read(word)
+            if found == nil, let v = Double(word) { return .number(v) }
             if word.hasSuffix("%"), let v = Double(word.dropLast()) { return .number(v / 100) }
-            switch read(word) {
+            switch found {
             case .success(let (colour, format))?:
                 inputs.append(colour)
                 if format == .name { names += 1 }

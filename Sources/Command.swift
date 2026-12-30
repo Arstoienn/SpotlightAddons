@@ -23,6 +23,14 @@ struct Command {
         return Command(line: line, typeable: shellIsZsh)
     }
 
+    // What a card may type in Terminal: a line after >, or, where such lines are wanted at all, the command a card
+    // of a Homebrew package has.
+    static func of(_ typed: String) -> Command? {
+        if let command = parse(typed) { return command }
+        guard Options.commands, Brew.asked(typed) != nil, let l = Lookup.parse(typed), l.verbatim, let line = l.copyText else { return nil }
+        return Command(line: line, typeable: shellIsZsh)
+    }
+
     // zsh can be given a line to wait at its next prompt, unrun (print -z); other shells cannot.
     static let shellIsZsh: Bool = {
         guard let entry = getpwuid(getuid()), let shell = entry.pointee.pw_shell else { return true }

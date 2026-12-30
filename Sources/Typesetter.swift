@@ -226,9 +226,9 @@ final class MathNSView: NSView {
     private var math: Math
     private var size: CGFloat
     private var box: Box
-    private let margin: CGFloat = 2
-    var color: NSColor = .labelColor
-    var wraps = true
+    private let margin: CGFloat = 2   // above and below; none before it, so that it begins where the text above and below it does
+    var color: NSColor = .labelColor { didSet { if color != oldValue { needsDisplay = true } } }
+    var wraps = true { didSet { if wraps != oldValue { needsDisplay = true } } }
 
     init(_ math: Math, size: CGFloat, color: NSColor = .labelColor) {
         self.math = math
@@ -236,6 +236,8 @@ final class MathNSView: NSView {
         box = Typesetter.box(math, size)
         self.color = color
         super.init(frame: .zero)
+        wantsLayer = true
+        layerContentsRedrawPolicy = .onSetNeedsDisplay
     }
 
     required init?(coder: NSCoder) { fatalError() }
@@ -254,7 +256,7 @@ final class MathNSView: NSView {
     }
 
     override var intrinsicContentSize: NSSize {
-        NSSize(width: ceil(box.width + 2 * margin), height: ceil(box.ascent + box.descent + 2 * margin))
+        NSSize(width: ceil(box.width + margin), height: ceil(box.ascent + box.descent + 2 * margin))
     }
 
     // The places a long sum may be broken, before each + or −, and each piece between them set once;
@@ -280,9 +282,9 @@ final class MathNSView: NSView {
     // each line after the first set in a little, as working is written out by hand; one that will
     // not break, or is not to, is drawn smaller rather than spilling out of it.
     func lines(for width: CGFloat) -> [Box]? {
-        guard wraps, box.width + 2 * margin > width, let segments else { return nil }
+        guard wraps, box.width + margin > width, let segments else { return nil }
         if let cached, cached.width == width { return cached.lines }
-        let indent = size, room = width - 2 * margin
+        let indent = size, room = width - margin
         var lines: [Box] = [], current: [Box] = [], used: CGFloat = 0
         for segment in segments {
             if !current.isEmpty, used + segment.width + (lines.isEmpty ? 0 : indent) > room {
@@ -307,8 +309,36 @@ final class MathNSView: NSView {
 
     var scale: CGFloat { min(1, bounds.width / max(intrinsicContentSize.width, 1)) }
 
+    // Drawn when it changes, or its size does, into a picture that the screen then moves about: left to draw
+    // itself, it was drawn again at every step of the panel's opening and of its scrolling, every line of it.
+    override var wantsUpdateLayer: Bool { true }
+    override func updateLayer() {
+        guard let layer else { return }
+        let scale = window?.backingScaleFactor ?? 2, (w, h) = (Int(ceil(bounds.width * scale)), Int(ceil(bounds.height * scale)))
+        guard w > 0, h > 0, w < 16_000, h < 16_000,
+              let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+        else { layer.contents = nil; return }
+        ctx.scaleBy(x: scale, y: scale)
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = NSGraphicsContext(cgContext: ctx, flipped: false)
+        effectiveAppearance.performAsCurrentDrawingAppearance { paint(ctx) }
+        NSGraphicsContext.restoreGraphicsState()
+        layer.contentsScale = scale
+        layer.contentsGravity = .topLeft
+        layer.contents = ctx.makeImage()
+    }
+    override func setFrameSize(_ size: NSSize) {
+        if size != frame.size { needsDisplay = true }
+        super.setFrameSize(size)
+    }
+    override func viewDidChangeBackingProperties() { super.viewDidChangeBackingProperties(); needsDisplay = true }
+
     override func draw(_ dirtyRect: NSRect) {
         guard let ctx = NSGraphicsContext.current?.cgContext else { return }
+        paint(ctx)
+    }
+
+    private func paint(_ ctx: CGContext) {
         ctx.textMatrix = .identity
         color.setFill()     // resolved for this view's appearance while drawing
         color.setStroke()
@@ -316,7 +346,7 @@ final class MathNSView: NSView {
             // From the top down, in a view whose y goes up.
             var top = bounds.height - margin
             for (i, line) in lines.enumerated() {
-                let x = margin + (i == 0 ? 0 : size)
+                let x = i == 0 ? 0 : size
                 let fit = min(1, (bounds.width - x - margin) / max(line.width, 1))
                 top -= line.ascent * fit
                 ctx.saveGState()
@@ -329,7 +359,7 @@ final class MathNSView: NSView {
             return
         }
         ctx.scaleBy(x: scale, y: scale)
-        box.draw(ctx, CGPoint(x: margin, y: margin + box.descent))
+        box.draw(ctx, CGPoint(x: 0, y: margin + box.descent))
     }
 
     override func viewDidChangeEffectiveAppearance() { needsDisplay = true }

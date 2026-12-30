@@ -440,7 +440,27 @@ struct Evaluation {
             }
             return Solution(exact: "\(lead)= \(fraction(p, q))", approx: "≈ \(decimal(v))")
         }
+        // ∛24 is 2∛3.
+        if let taken = ExactWorking.takenOut(expr) {
+            let shown = "= " + taken.whole.plain
+            return Options.decimalFirst ? Solution(exact: "\(lead)≈ \(decimal(v))", approx: shown) : Solution(exact: lead + shown, approx: "≈ \(decimal(v))")
+        }
+        // 5√3 for √12 + √27, with its decimal: whichever is asked to come first, as with a fraction.
+        if let surd {
+            let shown = "= " + typeset(surd.expression, "").plain
+            return Options.decimalFirst ? Solution(exact: "\(lead)≈ \(decimal(v))", approx: shown) : Solution(exact: lead + shown, approx: "≈ \(decimal(v))")
+        }
         return Solution(exact: "\(lead)≈ \(decimal(v))", approx: nil)
+    }
+
+    // The exact value of what has a root, a sine, π or the like in it (Surd.swift), where that is short
+    // enough to be an answer and agrees with the decimal.
+    var surd: Surd? {
+        guard Options.exact, expr.constants.isEmpty, ExactWorking.applies(expr), let s = Surd(expr), s.isReal, s.isPresentable,
+              // √2 and 2π are in their simplest form as typed, and what is wanted of them is the decimal.
+              typeset(s.expression, "").plain != typeset(expr, "").plain else { return nil }
+        let v = value
+        return abs(s.value.re - v) <= 1e-9 * max(1, abs(v)) ? s : nil
     }
 }
 
@@ -547,6 +567,15 @@ extension Prose {
         s = s.replacingOccurrences(of: "^(.+=.+?)\\s*[,;]?\\s+(?:solve\\s+for|solved\\s+for|find|for)\\s+([A-Za-z])\\s*$", with: "$1, $2=?", options: [.regularExpression, .caseInsensitive])
         func replace(_ pattern: String, _ template: String) {
             s = s.replacingOccurrences(of: pattern, with: template, options: .regularExpression)
+        }
+        // 5/36 of 14, half of 30, two thirds of 90.
+        for (word, value) in [("(?:a\\s+|one\\s+)?half", "1/2"), ("(?:a|one)\\s+third", "1/3"), ("two\\s+thirds", "2/3"), ("(?:a|one)\\s+quarter", "1/4"), ("three\\s+quarters", "3/4")] {
+            s = s.replacingOccurrences(of: "\\b\(word)\\s+of\\s+(?=[0-9(])", with: "(\(value))*", options: [.regularExpression, .caseInsensitive])
+        }
+        s = s.replacingOccurrences(of: "(?<![0-9./])([0-9]+\\s*/\\s*[0-9]+)\\s+of\\s+(?=[0-9(])", with: "($1)*", options: [.regularExpression, .caseInsensitive])
+        // the square root of 72, the cube root of 27.
+        for (word, name) in [("square", "sqrt("), ("cube", "root(")] {
+            s = s.replacingOccurrences(of: "\\b(?:the\\s+)?\(word)\\s+root\\s+of\\s+(\\((?:[^()]|\\([^()]*\\))*\\)|[0-9.]+|[A-Za-z]\\b)", with: "\(name)$1\(word == "cube" ? ",3" : ""))", options: [.regularExpression, .caseInsensitive])
         }
         // 1,000,000: a comma between groups of three, with no digit before the first group or
         // after the last.

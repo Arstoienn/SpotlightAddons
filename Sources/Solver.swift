@@ -13,6 +13,17 @@ enum Solver {
     // What the card says: the answer to what is typed, read once by the pipeline (Pipeline.swift).
     static func solve(_ typed: String) -> Solution? { answer(typed)?.solution }
 
+    // Solved by what it is made of (Strategy.swift): anything but a line, a quadratic or a fraction in x, which
+    // have ways of their own.
+    static func strategic(_ equation: Equation) -> Strategy.Solved? {
+        if let left = poly(equation.left), let right = poly(equation.right), case let p = trim(sub(left, right)), p.count <= 3 {
+            // x² = π, whose coefficients are no fractions, is √π and not 1.77245.
+            guard p.count == 3, let side = Surd(equation.left.hasUnknown ? equation.right : equation.left), side.rational == nil, Strategy.once(equation) != nil else { return nil }
+        }
+        if RationalEquation.parse(equation)?.solution != nil { return nil }
+        return Strategy.solve(equation)
+    }
+
     // One equation in its one unknown, which may stand for several letters together: v cos(θ).
     static func solve(_ equation: Equation) -> Solution? {
         // "x = 5" is already its own answer. "x_1 = 10" and "theta = 30" are not quite: the card
@@ -29,7 +40,9 @@ enum Solver {
         // figures itself, and the card says what was taken for it when it has the room.
         let constants = equation.constants
         var solution: Solution?
-        if let left = poly(equation.left), let right = poly(equation.right) {
+        if let solved = strategic(equation) {
+            solution = solved.solution(name)
+        } else if let left = poly(equation.left), let right = poly(equation.right) {
             solution = solvePolynomial(trim(sub(left, right)), name, exact: constants.isEmpty && Options.exact)
         } else if let rational = RationalEquation.parse(equation), let found = rational.solution {
             solution = found

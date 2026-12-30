@@ -45,7 +45,7 @@ func conditionedTests() {
     expect("x^3=-8", "x = −2")
     expect("x^4=-1", "No real solutions", "An even power of a real number is never negative.")
     expect("x^4=16", "x = ±2")
-    workingCheck(Solver.details("330k^4=1320")?.steps.map(\.label).contains("Taking the fourth root") == true, "a fourth power was not solved by its root")
+    workingCheck(Solver.details("330k^4=1320")?.steps.map(\.label).contains("Taking the fourth root of both sides") == true, "a fourth power was not solved by its root")
 }
 
 // A number over a number and a letter, 84/21a⁶, is (84/21)a⁶, as 1/2x is; the reading is said, with what

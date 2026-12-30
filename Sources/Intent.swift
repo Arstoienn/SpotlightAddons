@@ -9,6 +9,9 @@ enum MathIntent {
     case place(Location)
     case money(Conversion)
     case digest(Hash)
+    case lookup(Lookup)                              // base64(hello), unix 1735530000, U+1F600, ip
+    case algebraicFraction(AlgebraicFraction)        // (x² − 16)/(x − 4) is x + 4
+    case unfinished(Unfinished)                      // 2x: an expression, and no value for its letter
     case uncertain(Uncertain)                        // (5.0 ± 0.1) × (2.0 ± 0.05)
     case moment(Moment)                              // days until 1 May, 3pm London in Taipei
     case fit(Fit)                                    // the line of best fit through points
@@ -57,6 +60,9 @@ enum MathIntent {
         case .place(let place): return place.isFolder ? "folder" : "doc"
         case .money: return "banknote"
         case .digest: return "lock"
+        case .lookup(let l): return l.symbol
+        case .algebraicFraction: return "parentheses"
+        case .unfinished: return "x.squareroot"
         case .uncertain: return "plusminus"
         case .moment: return "calendar"
         case .fit: return "chart.dots.scatter"
@@ -92,6 +98,9 @@ enum MathIntent {
         case .place: return "Naming a place"
         case .money: return "Converting money"
         case .digest: return "Taking a digest"
+        case .lookup: return "Looking something up"
+        case .algebraicFraction: return "Simplifying a fraction"
+        case .unfinished: return "Reading an expression"
         case .uncertain: return "Combining uncertainties"
         case .moment: return "Working with dates and times"
         case .fit: return "Finding a line of best fit"
@@ -166,6 +175,7 @@ enum Analyzer {
         if let money = Currency.conversion(typed) { return Reading(intent: .money(money), input: typed) }
         // A digest is of the text exactly as typed.
         if let hash = Hash.parse(typed) { return Reading(intent: .digest(hash), input: typed) }
+        if let lookup = Lookup.parse(typed) { return Reading(intent: .lookup(lookup), input: typed) }
         // A colour, #FF5733 or rgb(255, 87, 51), is read as typed: # is no mark of mathematics either.
         if let colour = Colour.parse(typed) { return Reading(intent: .colour(colour), input: typed) }
         // s0 = a0 xor b0, c1 = a0 and b0, or the same in LaTeX: a logic circuit, read before any of it is taken as arithmetic.
@@ -254,12 +264,15 @@ enum Analyzer {
         if Evaluation.namesNumber(input) { return nil }
         // A polynomial in one letter that factorises, wholly, before it is only tidied.
         if !input.contains("="), let algebra = factorised(input) { return reading(.factorise(algebra)) }
+        if asked == nil, let fraction = AlgebraicFraction.parse(input) { return reading(.algebraicFraction(fraction)) }
         if let simplification = Simplification.parse(input) { return reading(.simplify(simplification)) }
         // sec x is an answer only to what is not sec x already.
         let spelled = { (s: String) in s.filter { !"() =^".contains($0) }.replacingOccurrences(of: "²", with: "2") }
         if let trig = TrigSimplification.parse(input), spelled(trig.solution.exact) != spelled(input) { return reading(.trigIdentity(trig)) }
         // An expression that nothing else is said of, sin x, is drawn.
         if asked == nil, let alone = Relation.alone(input) { return reading(.relation(alone)) }
+        // 2x: nothing is asked of it, and it is said what would have to be.
+        if asked == nil, !input.contains("="), let unfinished = Unfinished.parse(input) { return reading(.unfinished(unfinished)) }
         // One equation in one unknown: the tree read once, with the parts the letters were given.
         guard let equation = Analyzer.equation(roles) ?? (try? Parser.parse(input)) else {
             // A formula turned round, letters that stand together, or too few equations.

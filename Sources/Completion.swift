@@ -52,7 +52,12 @@ enum Completion {
     // Where the caret is in the call.
     enum Stage: Equatable {
         case function                                        // the name is being typed
+        case package                                         // the name of a Homebrew package, after brew
+        case country                                         // the name of a country, after country
         case argument(function: String, index: Int, parameter: Parameter)
+
+        // A name written in as it is, which may as well be only something to search for.
+        var isName: Bool { self == .package || self == .country }
     }
 
     // The list as it stands: what is offered, which is chosen, and what a choice replaces.
@@ -63,6 +68,7 @@ enum Completion {
         var replaced: NSRange         // what a choice writes over: the whole name, or the whole argument
         var items: [Item]
         var selected = 0
+        var moved = false             // chosen from with the arrows
         var parameters: [Parameter] = []   // what the argument may be, in each form of the function that fits
 
         // What is being chosen: the parameter the chosen item fits.
@@ -188,6 +194,9 @@ enum Completion {
         let after = list.replaced.location + list.replaced.length
 
         switch list.stage {
+        case .package, .country:
+            let text = ns.replacingCharacters(in: list.replaced, with: item.insertion)
+            return Edit(text: text, selection: NSRange(location: (text as NSString).length, length: 0))
         case .function:
             guard let function = catalogue.functions.first(where: { $0.name == item.function }) else { return nil }
             // Brackets already there are kept, and the caret goes inside them.
@@ -277,6 +286,7 @@ enum Completion {
     // The chosen item written in, and counted, so that it comes sooner next time.
     static func choose(_ list: List, in catalogue: Catalogue) -> Edit? {
         guard let edit = apply(list, in: catalogue), list.items.indices.contains(list.selected) else { return nil }
+        if list.stage.isName { return edit }     // not counted: they are in no calculator
         var counts = uses
         counts[key(list.items[list.selected], mark: catalogue.mark), default: 0] += 1
         UserDefaults.standard.set(counts, forKey: usesKey)

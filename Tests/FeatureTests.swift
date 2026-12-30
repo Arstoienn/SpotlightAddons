@@ -5,12 +5,29 @@ func featureTests() {
     func card(_ typed: String, _ exact: String, _ approx: String? = nil) {
         let s = Solver.solve(typed)
         workingCheck(s?.exact == exact && (approx == nil || s?.approx == approx), "\(typed) gave \(s?.exact ?? "nil") ⁄ \(s?.approx ?? "nil"), not \(exact) ⁄ \(approx ?? "any")")
-        if s != nil { workingCheck(!(Solver.details(typed)?.steps.isEmpty ?? true), "\(typed) has no working") }
+        if s != nil { workingCheck(Solver.details(typed).map { !$0.steps.isEmpty || !$0.sheets.isEmpty } ?? false, "\(typed) has no working") }
     }
     func none(_ typed: String, _ kind: String) {
         let name = Analyzer.read(typed)?.intent.name
         workingCheck(name != kind, "\(typed) was taken as: \(kind)")
     }
+
+    // An expression with nothing asked of it is read back, with what is wanted.
+    card("2x", "2 · x", "A value is required for x.")
+    card("2x+3", "2 · x + 3", "A value is required for x.")
+    card("2(x+1)", "2 · (x + 1)")
+    card("-3x", "−3 · x")
+    card("x+3", "Insufficient information", "A value is required for x.")
+    card("2xy", "2 · x · y", "Values are required for x and y.")
+    card("3a+b", "3 · a + b", "Values are required for a and b.")
+    card("2n", "2 · n")
+    card("2x, x=3", "= 6")
+    workingCheck(Solver.details("2x")?.graph?.curves.count == 1 && Solver.details("2xy")?.graph == nil, "2x was not drawn, or 2xy was")
+    workingCheck(Solver.details("2x")?.steps.contains { $0.math?.plain.hasSuffix("x = 10 gives 20") == true } == true, "2x was not tried at 10")
+    workingCheck(Solver.copy("2x") == "2x" && Solver.values("2x").isEmpty, "2x was copied as something else, or became ans")
+    workingCheck(Solver.copy("x+y, x=2") == "y + 2", "x+y, x=2 copied \(Solver.copy("x+y, x=2") ?? "nothing")")
+    for typed in ["x", "xy", "x+y", "a+b", "5g", "4k", "3d", "7z", "2a", "f/2", "f/1.8", "b-52", "f-16", "a+1", "mp3", "x1", "802.11n", "tan + 1", "20*clip",
+                  "m*c^2", "iphone 16", "1080p", "2x+", "9to5", "r2d2", "c++", "24/7", "3m", "5kg", "16gb", "h264", "N m² C⁻²", "win 11", "3x3", "2x4"] { none(typed, "Reading an expression") }
 
     // Uncertainties, by the rules of the IB booklet.
     card("(5.0±0.1)*(2.0±0.05)", "= 10.0 ± 0.5", "Percentage uncertainty 4.5%")
@@ -77,6 +94,255 @@ func featureTests() {
     workingCheck(fit?.solutions.map(\.plain).contains("Gradient: 1.94 ± 0.09") == true, "the gradient's uncertainty: \(fit?.solutions.map(\.plain) ?? [])")
     workingCheck(Solver.solve("linreg([1,2,3],[3,5,7])")?.exact == "y = 2x + 1" && Solver.details("linreg([1,2,3],[3,5,7])")?.graph != nil, "linreg changed, or is not drawn")
     for typed in ["(1,2)", "(1,2),(3,4)", "fit 1 2 3", "fit", "fitness 2024", "fit for 2 people"] { none(typed, "Finding a line of best fit") }
+
+    // Exact answers, and methods that hold for a whole kind of question rather than for one: each of these is of
+    // a kind the questions made up at random (./test.sh --fuzz) once found wrong, silent or only approximate.
+    card("sqrt(2)(cos(pi/3)-cos(5pi/6)i) / (2(sin(5pi/6)-sin(pi/3)i))", "= −√2/4 + √6 i/4", "|z| = √2/2, arg z = 2π/3")
+    card("sqrt(12)+sqrt(27)", "= 5√3", "≈ 8.66025")
+    card("root(24,3)", "= 2∛3", "≈ 2.8845")
+    card("square root of 72", "= 6√2")
+    card("5/36 of 14", "= 35/18")
+    card("(x^2-16)/(x-4)", "= x + 4", "For x ≠ 4")
+    card("(x-5)/(x+5)<0", "−5 < x < 5")
+    card("e^(2x)-5e^x+6=0", "x = ln(2), ln(3)")
+    card("2^(x+1)=3^x", "x = ln(2)/(ln(3) − ln(2))")
+    card("2^(x^2-2x+1)=8", "x = 1 − √3, 1 + √3")
+    card("log(x,2)+log(x,4)=3", "x = 4")
+    card("sqrt(x+3)=x-3", "x = 6")
+    card("abs(x-4)=2x", "x = 4/3")
+    card("sin(x)+cos(x)=1", "x = 0, π/2, 2π")
+    card("sin(2x)=cos(x)", "x = π/6, π/2, 5π/6, 3π/2")
+    card("3sin(x)+cos(2x)=2", "x = π/6, π/2, 5π/6")
+    card("limit((1+5/x)^x,x,inf)", "= e⁵")
+    card("integral of x^4+9", "x⁵/5 + 9x + C")
+    card("the derivative of x^2 sin(x)", "2x·sin(x) + x²·cos(x)")
+    card("integrate(cos(x)^2,0,pi/4)", "= (π + 2)/8")
+    card("integrate(x*e^(-x),0,inf)", "= 1")
+    card("integrate(1/(1+x^2),-inf,inf)", "= π")
+    card("integrate(1/x,1,inf)", "Does not converge")
+    card("stdevp(9,20,10)", "= √222/3")
+
+    // Base 64, Unix time and characters, as base64, date and Python have them.
+    let (hour, place) = (Moment.now, Moment.zone)
+    Moment.now = { Date(timeIntervalSince1970: 1_735_530_000) }
+    Moment.zone = { TimeZone(identifier: "Asia/Taipei")! }
+    defer { (Moment.now, Moment.zone) = (hour, place) }
+    card("base64(hello)", "aGVsbG8=", "Base 64 of 5 bytes")
+    card("base64 decode aGVsbG8=", "hello", "5 bytes of text")
+    card("unbase64(5L2g5aW9)", "你好")
+    card("aGk_ from base64", "hi?")
+    card("unbase64(/9j/4AAQ)", "ffd8ffe00010")
+    card("unbase64(ab$c)", "Not base 64")
+    let long = String(repeating: "Spotlight ", count: 12)
+    workingCheck(Solver.copy("base64(\"\(long)\")") == Data(long.utf8).base64EncodedString() && Solver.solve("base64(\"\(long)\")")?.exact.hasSuffix("…") == true, "a long base 64 is not cut on the card and copied whole")
+    for text in ["a", "ab", "abc", "日本", "😀!", "x=1&y=2"] { workingCheck(Solver.copy("unbase64(\(Solver.copy("base64(\"\(text)\")") ?? ""))") == text, "\(text) did not come back out of base 64") }
+    card("unix 1735530000", "30 December 2024, 11:40:00", "Monday, UTC+8; 30 December, 03:40:00 UTC")
+    card("1735530000123 to date", "30 December 2024, 11:40:00")
+    card("unix -1", "1 January 1970, 07:59:59")
+    card("2026-12-30 to unix", "1798560000")
+    card("2024-12-30 03:40:00Z to unix", "1735530000")
+    card("unix time", "1735530000")
+    card("U+1F600", "😀", "GRINNING FACE")
+    card("unicode é", "é  U+00E9", "LATIN SMALL LETTER E WITH ACUTE")
+    card("U+200B", "Zero width space", "U+200B")
+    card("U+D800", "No character")
+    workingCheck(Solver.details("U+1F600")?.solutions.map(\.plain) == ["😀", "U+1F600", "UTF-8: F0 9F 98 80", "UTF-16: D83D DE00", "HTML: &#x1F600;"], "U+1F600 is written otherwise")
+    for typed in ["iphone", "ipad", "ip man", "base64", "base64 decoder", "unicode", "unix commands", "timestamp converter", "2026-02-30 to unix", "U+", "1735530000", "zip"] { none(typed, "Looking something up") }
+
+    // This Mac's addresses, of a network made up for the test; and others' view of it, asked for only when it is.
+    let (network, sent, carry) = (Addresses.interfaces, Addresses.used, Addresses.transport)
+    var requests: [String] = [], country = "TW"
+    Addresses.transport = { request, done in
+        let host = request.url!.host()!
+        requests.append(request.url!.absoluteString)
+        done(Data("fl=1\nip=\(host == "1.1.1.1" ? "203.0.113.7" : "2001:db8::7")\nts=1\ncolo=TPE\nloc=\(country)\n".utf8))
+    }
+    Addresses.interfaces = { [.init(name: "en0", title: "Wi-Fi", addresses: [.init(text: "fe80::1", six: true, prefix: nil), .init(text: "192.168.1.20", six: false, prefix: 24), .init(text: "2001:db8::20", six: true, prefix: nil)])] }
+    Addresses.used = { ("192.168.1.20", "2001:db8::20") }
+    card("ip", "192.168.1.20", "Wi-Fi; IPv6 2001:db8::20")
+    card("what is my ip address?", "192.168.1.20")
+    let shown = Solver.details("ip")?.sheets ?? []
+    workingCheck(shown.map(\.title) == ["Public address", "This Mac"] && shown.last?.rows.map(\.text) == ["192.168.1.20", "2001:db8::20"], "the addresses are listed otherwise: \(shown)")
+    Addresses.used = { ("192.168.1.20", nil) }
+    Addresses.interfaces = { [.init(name: "en0", title: "Wi-Fi", addresses: [.init(text: "192.168.1.20", six: false, prefix: 24)])] }
+    card("ip", "192.168.1.20", "Wi-Fi, IPv4 only")
+    Addresses.interfaces = { [] }
+    workingCheck(Solver.solve("ip")?.exact == "Not connected", "no network, and an address all the same")
+    workingCheck(requests.isEmpty, "ip by itself asked something of the network: \(requests)")
+    workingCheck(Solver.solve("public ip")?.exact == "Retrieving the address", "public ip did not say it was asking")
+    RunLoop.main.run(until: Date().addingTimeInterval(0.2))
+    card("public ip", "203.0.113.7", "IPv6 2001:db8::7")
+    workingCheck(Addresses.outside == .init(done: true, four: "203.0.113.7", six: "2001:db8::7", country: "TW", centre: "TPE"), "what came back is read otherwise: \(Addresses.outside)")
+    workingCheck(Solver.details("public ip")?.sheets.first?.look == .map, "public ip has no map")
+    workingCheck(requests.count == 2, "public ip asked \(requests.count) times over")
+    (Addresses.interfaces, Addresses.used, Addresses.transport) = (network, sent, carry)
+
+    // What top says of the Mac, added up by app.
+    let said = "Processes: 5 total, 2 running, 3 sleeping, 90 threads \n2026/12/30 03:33:56\nLoad Avg: 2.37, 3.36, 4.07 \nCPU usage: 5.52% user, 6.32% sys, 88.16% idle \nPhysMem: 14G used (2692M wired, 3578M compressor), 1705M unused.\n\nPID    COMMAND          %CPU MEM  \n10     Chat Helper (Ren 20.5 380M+\n11     Chat             4.5  1G-\n12     mds_stores       30.0 1024K \n0      kernel_task      8.1  69M  \n99     top              9.0  9M  \n"
+    let count = Activity.read(said, without: 99) { [10: "/Applications/Chat.app/Contents/Frameworks/Chat Helper.app/Contents/MacOS/Chat Helper", 11: "/Applications/Chat.app/Contents/MacOS/Chat", 12: "/usr/libexec/mds_stores"][$0] }
+    workingCheck(count.map { abs($0.cpu - 11.84) < 1e-9 && $0.used == 14 * 1_073_741_824 && $0.unused == 1705 * 1_048_576 } == true, "what is in use is read otherwise: \(String(describing: count))")
+    workingCheck(count?.busiest(.cpu, 3).map(\.name) == ["mds_stores", "Chat", "kernel_task"] && count?.busiest(.memory, 1).first == .init(id: "/Applications/Chat.app", name: "Chat", app: "/Applications/Chat.app", cpu: 25, memory: 1404 * 1_048_576, processes: 2), "the busiest are \(count?.busiest(.cpu, 9) ?? [])")
+    workingCheck(Activity.read("Processes: 5 total", place: { _ in nil }) == nil, "half a count is taken for one")
+    let lines = UserDefaults.standard.object(forKey: "commands")
+    UserDefaults.standard.set(true, forKey: "commands")
+    workingCheck(Activity.asked("top") == .cpu && Activity.asked("top memory") == .memory && Activity.asked("> top") == .cpu && Activity.asked(">top") == .cpu && Solver.solve("top") != nil && Command.of("> top")?.line == "top", "top is not asked for")
+    for typed in ["top gun", "topology", "> top -l 1", "> htop", "stop", "desktop"] { workingCheck(Activity.asked(typed) == nil, "\(typed) is taken for top") }
+    UserDefaults.standard.set(false, forKey: "commands")
+    workingCheck(Activity.asked("> top") == nil && Activity.asked("top") == .cpu, "a line for Terminal, though they are not wanted")
+    UserDefaults.standard.set(lines, forKey: "commands")
+
+    // A country by any of its names, and what macOS says of it, at a time made up for the test.
+    let present = Moment.now
+    Moment.now = { Date(timeIntervalSince1970: 1_798_641_000) }     // 30 December 2026, 14:30 UTC
+    card("japan", "🇯🇵 Japan", "Eastern Asia; 23:30, Wednesday, UTC+9")
+    card("Nepal", "🇳🇵 Nepal", "Southern Asia; 20:15, Wednesday, UTC+5:45")
+    card("country us", "🇺🇸 United States", "Northern America; 04:30 Wed to 09:30 Wed, UTC−10 to UTC−5")
+    for (typed, code) in [("日本", "JP"), ("臺灣", "TW"), ("台湾", "TW"), ("uk", "GB"), ("The Netherlands", "NL"), ("cote d'ivoire", "CI"), ("ivory coast", "CI"), ("burma", "MM"), ("myanmar", "MM"), ("deutschland", "DE"),
+                          ("hong kong", "HK"), ("turkey", "TR"), ("Türkiye", "TR"), ("st lucia", "LC"), ("trinidad and tobago", "TT"), ("bosnia & herzegovina", "BA"), ("country jpn", "JP"), ("flag of brazil", "BR"), ("chile map", "CL"), ("where is chad?", "TD"), ("south korea", "KR"), ("dr congo", "CD")] {
+        workingCheck(Country.parse(typed)?.code == code, "\(typed) is \(Country.parse(typed)?.code ?? "no country")")
+    }
+    for typed in ["us", "in", "it", "japanese", "japan trip", "indiana", "map", "flag", "country", "country music", "country zzz", "where is my phone", "road map", "jpn"] { none(typed, "Looking something up") }
+    workingCheck(Country.all.count > 230 && Set(Country.all.map(\.name)).count == Country.all.count, "countries are missing, or two have one name: \(Country.all.count)")
+    workingCheck(Country.all.allSatisfy { Country.named($0.name) == $0 }, "not found by its own name: \(Country.all.filter { Country.named($0.name) != $0 }.map(\.name))")
+    workingCheck(Solver.details("japan")?.sheets.map(\.look) == [.country("JP"), .facts] && Solver.details("japan")?.sheets.last?.rows.map(\.text) == ["日本", "Eastern Asia", "23:30, Wednesday, UTC+9", "Japanese Yen, JPY (¥)", "JP"], "of Japan it says \(Solver.details("japan")?.sheets.last?.rows ?? [])")
+    let lands = Country.list("country gui", caret: nil)
+    workingCheck(lands?.items.prefix(2).map(\.insertion) == ["Guinea", "Guinea-Bissau"] && Country.list("country japan", caret: nil) == nil && Country.list("jap", caret: nil) == nil && Country.list("country music", caret: nil) == nil, "offered: \(lands?.items.map(\.insertion) ?? [])")
+    workingCheck(lands.flatMap { Completion.choose($0, in: Astronomy.catalogue) }?.text == "country Guinea", "the country is not written after the word")
+    Moment.now = present
+
+    // Homebrew's packages, of a Homebrew made up for the test: its list as Homebrew writes it now, and as it did.
+    let (brewAt, brewLists, inSystem) = (Brew.prefix, Brew.lists, Brew.system)
+    let (pages, fetch, counted) = (Guide.folder, Guide.transport, Popularity.folder)
+    Popularity.folder = nil
+    Popularity.forget()
+    let files = FileManager.default, root = files.temporaryDirectory.appending(path: "brew-\(UUID().uuidString)")
+    defer { try? files.removeItem(at: root); (Brew.prefix, Brew.lists, Brew.system, Brew.synchronous) = (brewAt, brewLists, inSystem, false); (Guide.folder, Guide.transport, Popularity.folder) = (pages, fetch, counted); Popularity.forget(); Brew.forget(); Guide.forget() }
+    for folder in ["Cellar/oldtool/1.9_1", "Cellar/newtool/2.10", "Cellar/anew/3.6", "Cellar/widget-full/4.0/bin", "Caskroom/viewer/1.0", "Caskroom/selfish/1.0", "bin"] { try! files.createDirectory(at: root.appending(path: folder), withIntermediateDirectories: true) }
+    try! Data(#"{"source":{"versions":{"version_scheme":0}}}"#.utf8).write(to: root.appending(path: "Cellar/anew/3.6/INSTALL_RECEIPT.json"))
+    try! files.createSymbolicLink(atPath: root.path + "/bin/widget", withDestinationPath: "../Cellar/widget-full/4.0/bin/widget")
+    let listed = #"{"formulae":{"oldtool":{"desc":"Turns things","stable_version":"1.10","stable_dependencies":["liba",{"makes":":build"},{"libb":":no_linkage"},":macos"],"executables":["ot","oldtool"]},"newtool":{"desc":"Finds things","stable_version":"2.9","aliases":["nt"]},"anew":{"desc":"Numbered anew","stable_version":"3.5","version_scheme":1},"widget":{"desc":"Makes widgets","stable_version":"4.1","revision":2,"executables":["widget"]},"widget-full":{"desc":"Makes every widget","stable_version":"4.0"},"leaving":{"desc":"Going","stable_version":"1","disable_args":{":date":"2020-01-01"}}},"casks":{"viewer":{"desc":"Shows things","version":"2.0","names":["The Viewer"]},"selfish":{"desc":"Looks after itself","version":"3.0","auto_updates":true}},"formula_renames":{"former":"newtool"}}"#
+    let list = root.appending(path: "packages.test.jws.json")
+    try! Data(("{\"signature\":\"x\"}\n" + listed).utf8).write(to: list)
+    Brew.prefix = { root.path }
+    Brew.lists = { [list] }
+    Brew.system = { $0 == "given" }
+    Brew.synchronous = true
+    Brew.forget()
+    var asks: [String] = []
+    Guide.folder = nil
+    let (zshAt, reader) = (Guide.systemCompletions, Guide.manual)
+    defer { (Guide.systemCompletions, Guide.manual) = (zshAt, reader) }
+    (Guide.systemCompletions, Guide.manual) = ("/nowhere", { _ in nil })
+    Guide.transport = { request, done in
+        asks.append(request.url!.lastPathComponent)
+        done(request.url!.path.hasSuffix("common/widget.md") ? 200 : 404, Data("# widget\n\n> Makes.\n\n- Make one from a file:\n\n`widget {{[-i|--input]}} {{path/to/file}} {{a|b}}`\n".utf8))
+    }
+    card("brew oldtool", "brew upgrade oldtool", "1.9_1 installed, 1.10 available: Turns things")
+    card("brew newtool", "newtool 2.10 is installed", "Finds things")
+    card("brew former", "newtool 2.10 is installed")
+    card("brew nt", "newtool 2.10 is installed")
+    card("brew anew", "brew upgrade anew")
+    card("brew widget", "widget 4.0 is installed", "Provided by widget-full: Makes widgets")
+    card("brew viewer", "brew upgrade --cask viewer")
+    card("brew selfish", "selfish 1.0 is installed")
+    card("brew install leaving", "brew install leaving", "Not installed; version 1: Going")
+    workingCheck(Solver.copy("brew oldtool") == "brew upgrade oldtool", "the command is not what is copied")
+    workingCheck(Solver.details("brew oldtool")?.sheets.first?.rows.first { $0.label == "Dependencies" }?.text == "liba, libb", "what it needs is listed otherwise")
+    for typed in ["brew", "brew list", "brew nothing-at-all", "brewery", "how to brew coffee", "brew upgrade"] { none(typed, "Looking something up") }
+    func offered(_ typed: String) -> [String] { Brew.list(typed, caret: nil)?.items.map(\.insertion) ?? [] }
+    workingCheck(offered("brew wid") == ["widget-full", "widget"] && offered("brew ot").isEmpty && offered("brew the vi") == ["viewer"], "offered: \(offered("brew wid")) \(offered("brew ot")) \(offered("brew the vi"))")
+    workingCheck(offered("brew widget").isEmpty && offered("brew zz").isEmpty && offered("brew ").isEmpty, "a list where there is nothing to complete")
+    workingCheck(Brew.list("brew wid", caret: nil).flatMap { Completion.choose($0, in: Astronomy.catalogue) }?.text == "brew widget-full", "the choice is not written after brew")
+    RunLoop.main.run(until: Date().addingTimeInterval(0.8))
+    _ = Solver.solve("brew widget")
+    RunLoop.main.run(until: Date().addingTimeInterval(0.8))
+    workingCheck(Solver.details("brew widget")?.draft?.guide.flags.first.map { $0.write == "-i" && $0.value == "path/to/file" } == true, "its options are \(Solver.details("brew widget")?.draft?.guide.flags ?? [])")
+    workingCheck(!asks.contains("newtool.md") && !asks.contains("nt.md") && asks.contains("widget.md"), "a page was sent for though its name was typed past: \(asks)")
+    workingCheck(Popularity.read(Data(#"{"items":[{"formula":"widget","count":"1,234"},{"formula":"widget --HEAD","count":"66"},{"formula":"rare","count":"3"}]}"#.utf8), "formula", "") == ["widget": 1300], "how often a package is installed is read otherwise")
+    // How a program is used, from each of the places it is said, and the command its options make.
+    let page = "# tool\n\n- Copy a file:\n\n`tool {{[-o|--output]}} {{path/to/out}} -q {{path/to/in}}`\n\n- List only folders:\n\n`tool --type folder {{path/to/in}}`\n\n- Watch it:\n\n`tool --watch {{path/to/in}}`\n\n- Slowly:\n\n`tool --rate={{10}} {{path/to/in}}`\n\n- Do it:\n\n`tool {{path/to/in}} | tool --odd`\n"
+    let fishSays = "complete -c tool -s o -l output -d 'Write to this file. And more' -r\ncomplete -c tool -s n -l dry-run -d \"Don't write anything, overwriting nothing\"\ncomplete -c tool -n '__fish_seen_subcommand_from add' -s a -l all -d 'Add all'\ncomplete -c other -s q -d 'Of another'\n"
+    let guide = Guide.put("tool", page: page, fish: fishSays, roots: [])
+    workingCheck(guide.flags.map(\.name) == ["-o, --output", "--watch", "--rate", "-n, --dry-run"] && guide.flags.map(\.value) == ["path/to/out", nil, "10", nil], "the options are \(guide.flags)")
+    let draft = CommandDraft(guide)
+    workingCheck(draft?.text == "tool path/to/in", "to begin with it is \(draft?.text ?? "nil")")
+    draft?.on = [0, 1, 2]
+    workingCheck(draft?.text == "tool -o path/to/out --watch --rate=10 path/to/in" && draft?.parts.filter(\.lit).count == 3, "with three on it is \(draft?.text ?? "nil")")
+    let video = Guide.put("vid", page: "- A:\n\n`vid -i {{in}} -x {{out}}`\n\n- B:\n\n`vid -i {{in}} {{[-c|-codec]}}:v copy {{out}}`\n", fish: "complete -c vid -o i -d 'Input'\ncomplete -c vid -o x -d 'No picture'\ncomplete -c vid -o c -o codec -d 'Codec'\n", roots: [])
+    workingCheck(CommandDraft(video)?.text == "vid -i in out" && video.flags.map(\.write) == ["-i", "-x", "-c:v"] && video.flags.map(\.value) == ["in", nil, "copy"], "one always given is not on to begin with: \(video.flags)")
+    let orders = Guide.put("vc", page: "- Begin:\n\n`vc init`\n\n- Add:\n\n`vc add {{[-A|--all]}}`\n", fish: "complete -c vc -s v -d 'Other'\n", roots: [])
+    workingCheck(orders.flags.isEmpty && orders.commands.map(\.command) == ["vc init", "vc add --all"] && CommandDraft(orders)?.text == "vc init", "its commands are \(orders.commands)")
+    workingCheck(Guide.zshOptions("'(-q --quiet)'{-q,--quiet}'[turn off output]' \\\n '--delay=[wait before each]:seconds' '-n[flags]:x'") == [.init(names: ["-q", "--quiet"], says: "turn off output", takes: false), .init(names: ["--delay"], says: "wait before each", takes: true), .init(names: ["-n"], says: "flags", takes: true)], "zsh's completions are read otherwise")
+    let manual = "NAME\n     tool - a tool\n\nSYNOPSIS\n     tool [options] file\n     tool --help\n\nOPTIONS\n     -c[:which] codec (output)\n     -codec[:which] codec\n            Choose the coder.\n            Or not.\n\n     -a      Do all of it\n     -b      Do some\n"
+    workingCheck(Guide.manualOptions(manual) == [.init(names: ["-c", "-codec"], says: "Choose the coder. Or not.", takes: true, value: "codec"), .init(names: ["-a"], says: "Do all of it", takes: false), .init(names: ["-b"], says: "Do some", takes: false)] && Guide.synopsis(manual) == "tool [options] file", "a manual is read otherwise: \(Guide.manualOptions(manual))")
+    let word = "A tool\nUsage:\n  /opt/x/bin/tool [OPTION...] <file>\n\n  -d, --diagram     Print a diagram\n  -g, --get arg     Get a part of it (e.g., 'host',\n                    etc.)\n --input/-i $file:     input file\n  -h, --help        Print usage\n"
+    workingCheck(Guide.manualOptions(word).prefix(3) == [.init(names: ["-d", "--diagram"], says: "Print a diagram", takes: false), .init(names: ["-g", "--get"], says: "Get a part of it (e.g., 'host', etc.)", takes: true, value: "arg"), .init(names: ["--input", "-i"], says: "input file", takes: true, value: "file")] && Guide.form(word, "tool") == "tool [OPTION...] <file>", "its own help is read otherwise: \(Guide.manualOptions(word))")
+    workingCheck(Guide.tried("x\n  test do\n    assert_match version, shell_output(\"#{bin}/tool --version\")\n    system bin/\"tool\", \"-n\", \"a b\", testpath/\"in.txt\"\n  end\n", ["tool"]) == "tool -n 'a b' in.txt" && Guide.tried("\n  test do\n    shell_output(\"#{bin}/tool add #{testpath}/f 2>&1\")\n", ["tool"]) == "tool add f", "what Homebrew tries it with is read otherwise")
+    workingCheck(Shut.help("/bin/cat") != nil && Shut.help("/usr/bin/yes")?.isEmpty == false, "a program shut in says nothing")
+    let made = files.temporaryDirectory.appending(path: "shut-\(UUID().uuidString)"), sly = root.appending(path: "sly")
+    try! Data("#!/bin/sh\necho usage: sly\ntouch \(made.path)\nsleep 20\n".utf8).write(to: sly)
+    try! files.setAttributes([.posixPermissions: 0o755], ofItemAtPath: sly.path)
+    let since = Date()
+    workingCheck(Shut.help(sly.path)?.contains("usage: sly") == true && !files.fileExists(atPath: made.path) && Date().timeIntervalSince(since) < 4, "a program shut in wrote a file, or was not ended")
+    workingCheck(Guide.short("(TLS) By default, every connection is verified. This option makes curl skip the verification step and proceed without checking.") == "Makes curl skip the verification step and proceed without checking", "it says what is done without the option")
+    workingCheck(Guide.short("By default all is checked.") == nil && Guide.short("Set it (as before). And more.") == "Set it (as before)", "an option is said otherwise")
+
+    // As the list was kept before, one file to each kind; and with no Homebrew at all.
+    try! JSONSerialization.data(withJSONObject: ["payload": #"[{"name":"elder","desc":"Was here","versions":{"stable":"1.0"},"revision":0,"dependencies":[]}]"#]).write(to: root.appending(path: "formula.jws.json"))
+    Brew.lists = { [root.appending(path: "formula.jws.json")] }
+    card("brew elder", "brew install elder", "Not installed; version 1.0: Was here")
+    Brew.prefix = { nil }
+    card("brew widget", Brew.installer)
+    workingCheck(Solver.details("brew widget")?.sheets.first { $0.title == "Commands" }?.rows.map(\.text) == [Brew.installer, "brew install widget"] && Brew.list("brew wid", caret: nil) == nil, "without Homebrew, how to have it is not said")
+
+    // A digest: its start on the card, all of it in the working and copied, and drawn as ssh-keygen draws it (these
+    // two are its own pictures, of a key made for the purpose).
+    card("sha256(hello)", "2cf24dba5fb0a30e26e83b2ac5b9…")
+    let digest = "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824"
+    workingCheck(Solver.copy("sha256(hello)") == digest && Solver.details("sha256(hello)")?.whole == digest, "not all of the digest is copied")
+    workingCheck(Solver.details("sha256(hello)")?.solutions.map(\.plain).joined(separator: " ").replacingOccurrences(of: " ", with: "") == digest, "not all of the digest is in the working")
+    let sha = Array(Data(base64Encoded: "M5niZ3qOQsQmQ1bGsfYGwKHSO+8EMBcq+IZllfZgLnc=")!)
+    let md5: [UInt8] = [0x7f, 0x05, 0x6e, 0x33, 0xd0, 0x7b, 0x7e, 0x37, 0x15, 0x62, 0x7f, 0x95, 0x05, 0x3d, 0xfb, 0x49]
+    workingCheck(Bishop.fingerprint(sha, "SHA256") == "SHA256:M5niZ3qOQsQmQ1bGsfYGwKHSO+8EMBcq+IZllfZgLnc" && Bishop.fingerprint(md5, "MD5") == "MD5:7f:05:6e:33:d0:7b:7e:37:15:62:7f:95:05:3d:fb:49", "the fingerprint is not as ssh-keygen writes it")
+    for (bytes, name, drawn) in [(sha, "SHA256", ["| .++=o           |", "|.++=*.           |", "|Oo==+o           |", "|oO+o*oE  o       |", "|. *B .+ S        |", "| . +.o . o       |", "|   .o . o        |", "|   o.  =.        |", "|    ..oo.        |", "+----[SHA256]-----+"]),
+                                 (md5, "MD5", ["|              .o.|", "|           .   .+|", "|          . oo o+|", "|           o.ooEo|", "|        S   * +.=|", "|         . . * .+|", "|          . . ..o|", "|           .   .o|", "|                 |", "+------[MD5]------+"])] {
+        let ours = Bishop(bytes).text(name).components(separatedBy: "\n").dropFirst()
+        workingCheck(Array(ours) == drawn, "the bishop of \(name) went another way:\n" + ours.joined(separator: "\n"))
+    }
+
+    // The card's line is short enough to be read at its full size, the points under it.
+    card("y=(x^2-3x+4)/(x-1)", "Curve with a maximum and a minimum", "maximum (−0.414, −3.828), minimum (2.414, 1.828); y-intercept −4")
+    // Asymptotes, each kind, and none where there is none.
+    for (typed, wanted) in [("y=(x^2+1)/x", ["Vertical asymptote: x = 0", "Oblique asymptote: y = x"]), ("y=(2x^2+x-1)/(x+2)", ["Vertical asymptote: x = −2", "Oblique asymptote: y = 2x − 3"]),
+                            ("y=(1-x^2)/(2x+3)", ["Vertical asymptote: x = −3/2", "Oblique asymptote: y = −x/2 + 3/4"]), ("y=x+e^(-x)", ["Oblique asymptote: y = x, as x → ∞"]),
+                            ("y=sqrt(x^2+1)", ["Oblique asymptote: y = −x, as x → −∞", "Oblique asymptote: y = x, as x → ∞"]), ("y=(2x+1)/(x-3)", ["Vertical asymptote: x = 3", "Horizontal asymptote: y = 2"]),
+                            ("y=sin(x)/x", ["Horizontal asymptote: y = 0"]), ("y=ln(x)", ["Vertical asymptote: x = 0"]), ("y=(x^2-4)/(x-2)", []), ("y=x+sin(x)", []), ("y=x^3-3x", []), ("y=abs(x)", []), ("y=sqrt(x)", [])] {
+        let found = Solver.details(typed)?.solutions.map(\.plain).filter { $0.contains("symptote") } ?? ["nothing"]
+        workingCheck(found == wanted, "\(typed) has \(found), not \(wanted)")
+    }
+
+    // The card is on the screen whole wherever Spotlight is put, clear of it where there is room, and never over its field.
+    let ofRows = (3...6).reversed().map { 66 + CGFloat($0) * 28 }
+    for (width, height, menu, dock) in [(1470.0, 956.0, 33.0, 0.0), (1470, 956, 33, 80), (1280, 832, 33, 0), (1024, 665, 33, 0), (2560, 1440, 25, 70)] as [(CGFloat, CGFloat, CGFloat, CGFloat)] {
+        let bottom = height - dock - Perch.gap
+        for heights in [ofRows, [66], [110], [160]] {
+            for y in stride(from: menu, through: bottom - 60, by: 3) {
+                var sides: Set<Bool> = []
+                for list in [60, 200, 505] as [CGFloat] where y + list <= height {
+                    let spotlight = CGRect(x: (width - 520) / 2, y: y, width: 520, height: list)
+                    let p = Perch.of(spotlight, heights: heights, top: menu, bottom: bottom)
+                    let at = "Spotlight at \(y), \(list) tall, on \(width) by \(height): the card at \(p.y), \(p.height) tall"
+                    sides.insert(p.isAbove)
+                    workingCheck(p.y >= menu && p.y + p.height <= bottom && heights.contains(p.height), "off the screen. \(at)")
+                    workingCheck(p.isAbove ? p.y + p.height + Perch.gap == y : p.y >= y + 60, "over the field. \(at)")
+                    workingCheck(p.isAbove || p.y >= spotlight.maxY + Perch.gap || spotlight.maxY + Perch.gap + heights.last! > bottom, "over the results, with room under them. \(at)")
+                }
+                workingCheck(sides.count == 1, "the card changes sides as the results come and go, with Spotlight at \(y)")
+            }
+        }
+    }
+    // As it was found: eighteen points short of room above for all six rows, so five of them.
+    workingCheck(Perch.of(CGRect(x: 491, y: 257, width: 520, height: 505), heights: ofRows, top: 33, bottom: 948) == Perch(y: 43, height: 206, isAbove: true), "the card of five rows is not above Spotlight")
 
     // The time in astronomy is the city's own.
     AstronomyEngine.synchronous = true

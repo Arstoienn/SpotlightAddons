@@ -31,6 +31,11 @@ struct ChromaticityDiagram: View {
     @State private var dragging: Int?
     @State private var view: (x: ClosedRange<Double>, y: ClosedRange<Double>)?    // nil: the whole diagram
     @State private var panStart: (x: ClosedRange<Double>, y: ClosedRange<Double>)?
+    // Stood up, with luminance as its height (GamutSolid.swift), and where it is then seen from; nil lying flat.
+    @State private var pose: GamutSolid.Pose?
+    @State private var poseStart: GamutSolid.Pose?
+    @State private var momentum = Momentum()
+    @State private var tips = 0
 
     // The spectral locus of the CIE 1931 2° observer: (wavelength in nm, x, y).
     static let locus: [(Int, Double, Double)] = [
@@ -47,6 +52,19 @@ struct ChromaticityDiagram: View {
     static let labelled: Set<Int> = [460, 480, 520, 540, 560, 580, 600, 620]
     static let white = (0.3127, 0.3290)   // D65
     static let span = (x: 0.8, y: 0.9)
+    // The part of the diagram laid on the ground where it is stood up, and the horseshoe's edge as a curve there.
+    static let ground = (x: -0.02...0.78, y: -0.02...0.88)
+    static let smoothLocus: [(Double, Double)] = {
+        let p = locus.map { ($0.1, $0.2) }
+        var out: [(Double, Double)] = []
+        for i in 0..<(p.count - 1) {
+            let (a, b, c, d) = (p[max(i - 1, 0)], p[i], p[i + 1], p[min(i + 2, p.count - 1)])
+            func at(_ t: Double, _ a: Double, _ b: Double, _ c: Double, _ d: Double) -> Double { 0.5 * (2 * b + (c - a) * t + (2 * a - 5 * b + 4 * c - d) * t * t + (3 * b - a - 3 * c + d) * t * t * t) }
+            for k in 0..<6 { let t = Double(k) / 6; out.append((at(t, a.0, b.0, c.0, d.0), at(t, a.1, b.1, c.1, d.1))) }
+        }
+        return out + [p.last!]
+    }()
+    private static let groundPicture = Fill.make(ground.x, ground.y, 1200, 1350)
 
     // Whether x and y lie among the colours the eye sees: inside the horseshoe.
     static func visible(_ x: Double, _ y: Double) -> Bool {
@@ -84,7 +102,7 @@ struct ChromaticityDiagram: View {
 
     // The horseshoe's colours for the part of the diagram in view, at each point the colour of that x
     // and y at the brightest that can be shown; drawn again only when the view has moved.
-    private final class Fill {
+    final class Fill {
         static var key: [Double] = []
         static var image: CGImage?
         // At twice the points of the plot, as a Retina screen shows it.
@@ -98,7 +116,7 @@ struct ChromaticityDiagram: View {
         }
         // Every pixel coloured, inside the horseshoe or not: its smooth outline, drawn as a curve, is what
         // clips it, so that its edge is never a staircase of pixels.
-        private static func make(_ xs: ClosedRange<Double>, _ ys: ClosedRange<Double>, _ w: Int, _ h: Int) -> CGImage? {
+        static func make(_ xs: ClosedRange<Double>, _ ys: ClosedRange<Double>, _ w: Int, _ h: Int) -> CGImage? {
             var pixels = [UInt8](repeating: 0, count: w * h * 4)
             func encode(_ c: Double) -> Double { c <= 0.0031308 ? 12.92 * c : 1.055 * pow(c, 1 / 2.4) - 0.055 }
             let (xw, yh) = (xs.upperBound - xs.lowerBound, ys.upperBound - ys.lowerBound)
@@ -177,10 +195,10 @@ struct ChromaticityDiagram: View {
     // A change made gently over a third of a second, the diagram drawn at each step: what is drawn on a
     // canvas does not animate by itself.
     private func glide(_ step: @escaping (Double) -> Void, done: @escaping () -> Void) {
-        let start = Date(), duration = 0.35
+        let start = Date(), duration = Motion.reduced ? 0 : 0.35
         let timer = Timer(timeInterval: 1.0 / 120, repeats: true) { timer in
             MainActor.assumeIsolated {
-                let t = min(1, Date().timeIntervalSince(start) / duration)
+                let t = min(1, duration > 0 ? Date().timeIntervalSince(start) / duration : 1)
                 step(1 - pow(1 - t, 3))
                 if t >= 1 { timer.invalidate(); done() }
             }
@@ -220,6 +238,28 @@ struct ChromaticityDiagram: View {
             GeometryReader { geometry in
                 let (xs, ys) = shownView
                 let layout = Layout(geometry.size, xs, ys), scene = scene
+                if let pose {
+                    ZStack(alignment: .topLeading) {
+                        Canvas { context, size in
+                            GamutSolid.draw(context, size, pose, scene, ground: Self.groundPicture, focus: focus, share: currentShare)
+                        }
+                        .allowsHitTesting(false)
+                        GraphInput(onDrag: { by in
+                                       let start = poseStart ?? pose
+                                       poseStart = start
+                                       self.pose = start.turned(by)
+                                   },
+                                   onDragEnd: { poseStart = nil },
+                                   onZoom: { factor, _ in look(zoom: 1 / factor) },
+                                   onReset: { tip(to: .standing) },
+                                   onGrab: { momentum.stop(); tips += 1 },
+                                   onFling: { velocity in
+                                       let start = self.pose ?? pose
+                                       momentum.start(velocity) { gone in self.pose = start.turned(gone) }
+                                   },
+                                   onClick: { point in if let i = GamutSolid.mark(at: point, geometry.size, pose, scene) { selected = i } })
+                    }
+                } else {
                 ZStack(alignment: .topLeading) {
                     Canvas { context, _ in draw(&context, layout, scene) }
                         .allowsHitTesting(false)
@@ -228,8 +268,7 @@ struct ChromaticityDiagram: View {
                                  release: { dragging = nil; panStart = nil },
                                  zoom: { factor, point in zoom(factor, about: layout.xy(point)) },
                                  reset: { backToWhole() })
-                    ZoomControls(zoomIn: { zoom(0.6, about: centre) }, zoomOut: { zoom(1 / 0.6, about: centre) }, reset: { backToWhole() })
-                        .position(ZoomControls.place(in: layout.plot))
+                }
                 }
             }
             .frame(height: 400)
@@ -251,14 +290,47 @@ struct ChromaticityDiagram: View {
             }
             .frame(minHeight: diagram.share != nil || changed ? 22 : 0)
             if let focus { readout(scene.marks[focus]) }
-            ZoomControls.Hint(before: hints)
+            HStack(spacing: 12) {
+                SolidSwitch(standing: pose != nil) { $0 ? stand() : lie() }
+                if pose == nil { ZoomControls.Hint(before: hints) } else { ZoomControls.Hint(before: ["Height is luminance, Y"], hint: "Drag to turn · Pinch to zoom") }
+                Spacer(minLength: 0)
+                if let pose {
+                    ZoomControls(moved: pose != .standing, zoomIn: { look(zoom: 1.3) }, zoomOut: { look(zoom: 1 / 1.3) }, reset: { tip(to: .standing) })
+                } else {
+                    ZoomControls(moved: view != nil, zoomIn: { zoom(0.6, about: centre) }, zoomOut: { zoom(1 / 0.6, about: centre) }, reset: { backToWhole() })
+                }
+            }
             }
             .padding(14)
         }
-        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(.quaternary.opacity(0.5)))
-        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .background(RoundedRectangle(cornerRadius: Chrome.inner, style: .continuous).fill(.quaternary.opacity(0.5)))
+        .clipShape(RoundedRectangle(cornerRadius: Chrome.inner, style: .continuous))
         .accessibilityElement(children: .contain)
         .accessibilityLabel("The CIE 1931 chromaticity diagram")
+    }
+
+    // The flat diagram tips over and the solid rises off it; and it lies down again the way it came.
+    private func stand() {
+        view = nil
+        pose = .above
+        tip(to: .standing)
+    }
+    private func lie() { tip(to: .above) { pose = nil } }
+    private func tip(to end: GamutSolid.Pose, then done: @escaping () -> Void = {}) {
+        guard var from = pose else { return }
+        momentum.stop()
+        tips += 1
+        // The short way round.
+        from.turn = (from.turn - end.turn).remainder(dividingBy: 360) + end.turn
+        let mine = tips
+        glide({ e in if mine == tips { pose = .between(from, end, e) } }, done: { if mine == tips { pose = end; done() } })
+    }
+    private func look(zoom k: Double) {
+        momentum.stop()
+        tips += 1
+        guard var next = pose else { return }
+        next.zoom = min(5, max(0.6, next.zoom * k))
+        pose = next
     }
 
     private var centre: (Double, Double) {
@@ -279,9 +351,9 @@ struct ChromaticityDiagram: View {
     // What else the diagram can do, said before how to move about it, in the same short form.
     private var hints: [String] {
         var parts: [String] = []
-        if scene.marks.contains(where: { $0.input != nil }) { parts.append("Drag a colour typed to move it") }
+        if scene.marks.contains(where: { $0.input != nil }) { parts.append("Drag a colour to move it") }
         if scene.onPath != nil { parts.append("Drag the result along its path") }
-        parts.append("Click a colour for its xyY")
+        parts.append("Click for its xyY")
         return parts
     }
 
@@ -427,13 +499,13 @@ struct ChromaticityDiagram: View {
         if scene.path.count > 1 {
             var path = Path()
             path.addLines(scene.path.map { at($0.xy.0, $0.xy.1) })
-            context.stroke(path, with: .color(.white), style: StrokeStyle(lineWidth: 3.5, lineCap: .round, lineJoin: .round))
-            context.stroke(path, with: .color(.black.opacity(0.7)), style: StrokeStyle(lineWidth: 1.2, lineCap: .round, lineJoin: .round, dash: [4, 3]))
+            context.stroke(path, with: .color(.black.opacity(0.35)), style: StrokeStyle(lineWidth: 3, lineCap: .round, lineJoin: .round))
+            context.stroke(path, with: .color(.white.opacity(0.95)), style: StrokeStyle(lineWidth: 1.4, lineCap: .round, lineJoin: .round))
         }
         for (a, b) in scene.lines {
             var line = Path(); line.move(to: points[a]); line.addLine(to: points[b])
-            context.stroke(line, with: .color(.white), style: StrokeStyle(lineWidth: 3, lineCap: .round))
-            context.stroke(line, with: .color(.black.opacity(0.75)), style: StrokeStyle(lineWidth: 1.2, lineCap: .round, dash: [4, 3]))
+            context.stroke(line, with: .color(.black.opacity(0.35)), style: StrokeStyle(lineWidth: 3, lineCap: .round))
+            context.stroke(line, with: .color(.white.opacity(0.95)), style: StrokeStyle(lineWidth: 1.4, lineCap: .round))
         }
         var placed: [CGRect] = []
         for (i, (mark, p)) in zip(scene.marks, points).enumerated() {
@@ -446,42 +518,66 @@ struct ChromaticityDiagram: View {
             context.stroke(Path(ellipseIn: CGRect(x: p.x - r - 1, y: p.y - r - 1, width: 2 * r + 2, height: 2 * r + 2)), with: .color(.black.opacity(0.65)),
                            style: StrokeStyle(lineWidth: outside ? 1 : 0.6, dash: outside ? [2, 2] : []))
             if i == focus {
-                context.stroke(Path(ellipseIn: CGRect(x: p.x - r - 4, y: p.y - r - 4, width: 2 * r + 8, height: 2 * r + 8)), with: .color(.black.opacity(0.75)), lineWidth: 1.5)   // chosen by the pointer: no accent, as everywhere
+                context.stroke(Path(ellipseIn: CGRect(x: p.x - r - 4, y: p.y - r - 4, width: 2 * r + 8, height: 2 * r + 8)), with: .color(.white.opacity(0.85)), lineWidth: 1.5)   // chosen by the pointer: no accent, as everywhere
             }
             // A label beside it, moved down where another is already there.
             guard !mark.label.isEmpty else { continue }
             let text = mark.input == nil && !mark.result ? mark.label : Self.caption(mark)
-            let label = context.resolve(Text(text).font(.system(size: 10, weight: mark.result ? .semibold : .regular, design: .monospaced)).foregroundStyle(.black))
+            let label = context.resolve(Text(text).font(.system(size: 11, weight: mark.result ? .semibold : .medium, design: .monospaced)).foregroundStyle(.white))
             let size = label.measure(in: CGSize(width: 240, height: 20))
-            var plate = CGRect(x: p.x + r + 4, y: p.y - size.height / 2 - 1, width: size.width + 4, height: size.height + 2)
-            if plate.maxX > plot.maxX { plate.origin.x = p.x - r - 4 - plate.width }
+            var plate = CGRect(x: p.x + r + 7, y: p.y - size.height / 2 - 2, width: size.width + 12, height: size.height + 4)
+            if plate.maxX > plot.maxX - 6 { plate.origin.x = p.x - r - 7 - plate.width }
             while placed.contains(where: { $0.intersects(plate) }) { plate.origin.y += size.height + 3 }
             placed.append(plate)
-            context.fill(Path(roundedRect: plate, cornerRadius: 3), with: .color(.white.opacity(0.85)))
-            context.draw(label, at: CGPoint(x: plate.minX + 2, y: plate.midY), anchor: .leading)
+            context.fill(Path(roundedRect: plate, cornerRadius: plate.height / 2), with: .color(.black.opacity(0.55)))
+            context.draw(label, at: CGPoint(x: plate.midX, y: plate.midY))
         }
 
         // The numbers of the grid, inside the edges: across along the foot, up along the left.
-        var key = above
+        let key = above
         func number(_ v: Double) -> Text { Text(String(format: "%.\(places)f", v)).font(.system(size: 9, design: .monospaced)).foregroundStyle(.secondary) }
-        for v in xTicks where at(v, 0).x > plot.minX + 26 && at(v, 0).x < plot.maxX - 12 {
-            key.draw(number(v), at: CGPoint(x: at(v, 0).x, y: plot.maxY - 8))
+        for v in xTicks where at(v, 0).x > plot.minX + 34 && at(v, 0).x < plot.maxX - 30 {
+            key.draw(number(v), at: CGPoint(x: at(v, 0).x, y: plot.maxY - 10))
         }
-        for v in yTicks where at(0, v).y > plot.minY + 10 && at(0, v).y < plot.maxY - 18 {
-            key.draw(number(v), at: CGPoint(x: plot.minX + 6, y: at(0, v).y), anchor: .leading)
+        for v in yTicks where at(0, v).y > plot.minY + 34 && at(0, v).y < plot.maxY - 18 {
+            key.draw(number(v), at: CGPoint(x: plot.minX + 14, y: at(0, v).y), anchor: .leading)
         }
-        key.draw(Text("x").font(.system(size: 10, weight: .medium).italic()).foregroundStyle(.secondary), at: CGPoint(x: plot.maxX - 8, y: plot.maxY - 8))
-        key.draw(Text("y").font(.system(size: 10, weight: .medium).italic()).foregroundStyle(.secondary), at: CGPoint(x: plot.minX + 8, y: plot.minY + 10))
+        key.draw(Text("x").font(.system(size: 10, weight: .medium).italic()).foregroundStyle(.secondary), at: CGPoint(x: plot.maxX - 14, y: plot.maxY - 10), anchor: .trailing)
+        key.draw(Text("y").font(.system(size: 10, weight: .medium).italic()).foregroundStyle(.secondary), at: CGPoint(x: plot.minX + 14, y: plot.minY + 22), anchor: .leading)   // clear of the round of the corner
 
         // The key to the triangles, in the corner at the top right, on a plate so that it reads over the colours.
-        let right = plot.maxX - 44
-        key.fill(Path(roundedRect: CGRect(x: right - 88, y: plot.minY + 3, width: 92, height: 44), cornerRadius: 5), with: .color(.white.opacity(0.75)))
+        let right = plot.maxX - 20
+        key.fill(Path(roundedRect: CGRect(x: right - 88, y: plot.minY + 14, width: 94, height: 46), cornerRadius: 8), with: .color(.black.opacity(0.45)))
         for (row, g) in Gamut.allCases.enumerated() {
-            let y = plot.minY + 12 + CGFloat(row) * 13
-            key.draw(Text(g.rawValue).font(.system(size: 9.5, weight: .medium)).foregroundStyle(.black.opacity(0.7)), at: CGPoint(x: right, y: y), anchor: .trailing)
+            let y = plot.minY + 24 + CGFloat(row) * 13
+            key.draw(Text(g.rawValue).font(.system(size: 9.5, weight: .medium)).foregroundStyle(.white.opacity(0.9)), at: CGPoint(x: right, y: y), anchor: .trailing)
             var sample = Path(); sample.move(to: CGPoint(x: right - 82, y: y)); sample.addLine(to: CGPoint(x: right - 62, y: y))
-            key.stroke(sample, with: .color(.black.opacity(0.6)), style: Self.style(g))
+            key.stroke(sample, with: .color(.white.opacity(0.85)), style: Self.style(g))
         }
+    }
+}
+
+// Flat, or stood up: two halves of one button, as the zoom buttons are.
+private struct SolidSwitch: View {
+    let standing: Bool
+    let choose: (Bool) -> Void
+    var body: some View {
+        HStack(spacing: 0) {
+            half("square", "Flat: x and y", false)
+            half("cube", "Solid: x, y and luminance", true)
+        }
+        .background(Capsule().fill(.quaternary))
+        .fixedSize()
+    }
+    private func half(_ symbol: String, _ help: String, _ solid: Bool) -> some View {
+        Button { if solid != standing { choose(solid) } } label: {
+            Image(systemName: symbol).font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(solid == standing ? AnyShapeStyle(.primary) : AnyShapeStyle(.secondary))
+                .frame(width: 34, height: 28)
+                .background(Capsule().fill(Color.primary.opacity(solid == standing ? 0.16 : 0)))
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain).help(help).accessibilityLabel(help).accessibilityAddTraits(solid == standing ? .isSelected : [])
     }
 }
 
@@ -500,37 +596,36 @@ private struct DiagramInput: NSViewRepresentable {
     func updateNSView(_ view: DiagramInputView, context: Context) { view.input = self }
 }
 
-private final class DiagramInputView: NSView {
+private final class DiagramInputView: PinchedView {
     var input: DiagramInput?
     private var start: NSPoint?
-
-    override var isFlipped: Bool { true }
-    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
-
-    private func point(_ event: NSEvent) -> NSPoint { convert(event.locationInWindow, from: nil) }
+    private var last = NSPoint.zero
+    private var dragged = false
 
     override func mouseDown(with event: NSEvent) {
-        if event.clickCount == 2 { return input?.reset() ?? () }
+        super.mouseDown(with: event)
         start = point(event)
+        dragged = false
         input?.press(start!)
     }
 
     override func mouseDragged(with event: NSEvent) {
         guard let start else { return }
-        let p = point(event)
-        input?.drag(p, CGSize(width: p.x - start.x, height: p.y - start.y))
+        last = point(event)
+        guard dragged || hypot(last.x - start.x, last.y - start.y) > 2 else { return }
+        dragged = true
+        input?.drag(last, CGSize(width: last.x - start.x, height: last.y - start.y))
     }
 
     override func mouseUp(with event: NSEvent) {
         start = nil
         input?.release()
+        if !dragged, event.clickCount == 2 { input?.reset() }
     }
 
-    override func magnify(with event: NSEvent) { pinch(event.magnification, at: event.locationInWindow) }
-}
-
-extension DiagramInputView: Pinchable {
-    func pinch(_ magnification: CGFloat, at windowPoint: NSPoint) {
-        input?.zoom(1 / (1 + Double(magnification)), convert(windowPoint, from: nil))
+    override func zoom(_ factor: Double, about point: CGPoint) {
+        input?.zoom(factor, point)
+        // A drag that is on begins again from here.
+        if dragged, start != nil { input?.release(); start = last; input?.press(last) }
     }
 }

@@ -1,15 +1,18 @@
 import AppKit
 import SwiftUI
 
-// The answer, on a glass card just above Spotlight and as wide as it, so it reads as part of
-// Spotlight without covering any of its results. It never becomes key, so typing carries on
+// The answer, on a glass card by Spotlight and as wide as it, so it reads as part of
+// Spotlight without covering what is typed. It never becomes key, so typing carries on
 // going to Spotlight; resting the pointer on it opens the working.
 final class ResultPanel {
     var onHover: () -> Void = {}
     private var panel: NSPanel!
     private let face = NSHostingView(rootView: CardView(answer: CardText(solution: Solution(exact: "", approx: nil))))
-    private var height = Chrome.cardHeight
-    private let gap: CGFloat = 8
+    private var card = CardText(solution: Solution(exact: "", approx: nil))
+    private var heights: [(rows: Int?, height: CGFloat)] = []   // every height it can be, the tallest first
+    private var seat = CGRect.zero   // Spotlight's panel as the card was last placed by it
+    private var shorter: Date?       // since when Spotlight has been shorter than that
+    private(set) var isBelow = false
     private(set) var isVisible = false
     var frame: NSRect { panel.frame }
     var level: NSWindow.Level { panel.level }
@@ -45,8 +48,9 @@ final class ResultPanel {
 
     // window is Spotlight's panel, in points from the top left of the main display.
     func show(_ card: CardText, window: CGRect) {
+        self.card = card
+        heights = card.heights
         face.rootView = CardView(answer: card)
-        height = card.height
         if isVisible {
             panel.appearance = Chrome.appearance
             place(window)
@@ -64,22 +68,50 @@ final class ResultPanel {
         }
     }
 
-    // Above Spotlight, whose top edge stays put while its results grow downwards; below it when
-    // there is no room above. Called every frame while Spotlight is dragged.
+    // By the rule in Perch. Called every frame while the card is under Spotlight's results, which it follows.
     func place(_ window: CGRect) {
+        let window = steadied(window)
         let primary = NSScreen.screens.first?.frame ?? .zero
-        let screen = NSScreen.screens.first { $0.frame.contains(NSPoint(x: window.midX, y: primary.height - window.midY)) }
-        let top = primary.height - (screen?.visibleFrame.maxY ?? primary.height)
-        let y = window.minY - gap - height >= top ? window.minY - gap - height : window.maxY + gap
-        let frame = NSRect(x: window.minX, y: primary.height - y - height, width: window.width, height: height)
+        let screen = NSScreen.screens.first { $0.frame.contains(NSPoint(x: window.midX, y: primary.height - window.minY - 1)) }
+        let free = screen?.visibleFrame ?? primary
+        let perch = Perch.of(window, heights: heights.map(\.height), top: primary.height - free.maxY, bottom: primary.height - free.minY - Perch.gap)
+        isBelow = !perch.isAbove
+        let rows = heights.first { $0.height == perch.height }?.rows
+        if rows != card.rows {
+            card.rows = rows
+            face.rootView = CardView(answer: card)
+        }
+        let frame = NSRect(x: window.minX, y: primary.height - perch.y - perch.height, width: window.width, height: perch.height)
+        guard panel.frame != frame else { return }
         // Moving only, as while Spotlight is dragged, needs no redraw of the glass.
         if panel.frame.size == frame.size { panel.setFrameOrigin(frame.origin) } else { panel.setFrame(frame, display: true) }
     }
 
+    // Spotlight's list goes for a moment at nearly every key, and is back with the next results: a card
+    // under it stays where it is until the list has been shorter for a while, rather than leap up and back.
+    private func steadied(_ window: CGRect) -> CGRect {
+        var window = window
+        if isVisible, window.origin == seat.origin, window.maxY < seat.maxY - 1 {
+            let since = shorter ?? Date()
+            shorter = since
+            if Date().timeIntervalSince(since) < 0.4 { window.size.height = seat.height } else { shorter = nil }
+        } else { shorter = nil }
+        seat = window
+        return window
+    }
+
     // Out of sight while the detail panel, which starts as an exact copy of the card, is over it;
-    // back without a fade when the panel has shrunk back into it.
-    func conceal() { panel.alphaValue = 0 }
-    func reveal() { if isVisible { panel.alphaValue = 1 } }
+    // back as the panel, shrunk into it, fades from over it.
+    func conceal() { fade(to: 0, over: 0) }
+    func reveal() { if isVisible { fade(to: 1, over: Motion.reduced ? 0 : Motion.handover) } }
+    // Through the animator even at once, so that a fade under way is overtaken and does not finish after it.
+    private func fade(to alpha: CGFloat, over duration: TimeInterval) {
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = duration
+            context.timingFunction = CAMediaTimingFunction(name: .linear)
+            panel.animator().alphaValue = alpha
+        }
+    }
 
     // Spotlight is being dragged: the card steps aside rather than trail behind it, and comes back
     // where Spotlight is put down.
@@ -190,7 +222,8 @@ struct CardFace: View {
     var showInput = true
 
     var body: some View {
-        if let list = answer.list { CompletionFace(list: list, symbol: answer.symbol).frame(height: answer.height) } else { face }
+        if let list = answer.list { CompletionFace(list: list, symbol: answer.symbol, rows: answer.shownRows).frame(height: answer.height) }
+        else if let order = answer.activity { ActivityFace(order: order, hint: answer.solution.approx ?? "", rows: answer.shownRows).frame(height: answer.height) } else { face }
     }
 
     private var face: some View {
@@ -211,18 +244,18 @@ struct CardFace: View {
                 if let input = answer.input {
                     // How it was read, beside it, where that is worth knowing: x ≠ 2, or 1/ax² taken as (1/a)x².
                     HStack(spacing: 10) {
-                        MathText(math: input, size: CardText.inputSize, color: .secondaryLabelColor, wraps: false).layoutPriority(1)
+                        MathText(math: input, size: CardText.inputSize, color: Chrome.pill ? .white.withAlphaComponent(0.66) : .secondaryLabelColor, wraps: false).layoutPriority(1)
                         if !answer.notes.isEmpty {
-                            Text(answer.notes.joined(separator: "; ")).font(.system(size: 11)).foregroundStyle(.tertiary).lineLimit(1).truncationMode(.tail)
+                            Text(answer.notes.joined(separator: "; ")).font(.system(size: 11)).foregroundStyle(CardText.quiet).lineLimit(1).truncationMode(.tail)
                         }
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                         // Faded out whole, and a little smaller, sooner than its room closes up,
                         // rather than cut off from below as the room shrinks; back the same way.
-                        .scaleEffect(showInput ? 1 : 0.9, anchor: .leading)
+                        .scaleEffect(showInput || Motion.reduced ? 1 : 0.9, anchor: .leading)
                         .opacity(showInput ? 1 : 0)
                         .animation(.easeOut(duration: showInput ? 0.22 : 0.12), value: showInput)
-                        .frame(height: showInput ? answer.inputHeight : 0)
+                        .frame(height: showInput ? answer.inputHeight : 0, alignment: .top)
                 }
                 Group {
                     if answer.verbatim {
@@ -238,13 +271,19 @@ struct CardFace: View {
                     } else if let math = answer.answer {
                         MathText(math: math, size: CardText.answerSize, wraps: false).frame(maxWidth: .infinity, alignment: .leading)
                     } else {
-                        // A digest is sixty-four characters: it is made smaller rather than cut short.
-                        Text(subscripted(answer.solution.exact, size: 22)).font(.system(size: 22)).minimumScaleFactor(0.4)
+                        // A little smaller to stay on its line, and otherwise on two: never so small that it is less to
+                        // read than what is written under it. A digest is sixty-four characters.
+                        let size = answer.onTwoLines ? CardText.longSize : CardText.answerSize
+                        Text(subscripted(answer.broken, size: size)).font(.system(size: size))
+                            .lineLimit(answer.onTwoLines ? 2 : 1).minimumScaleFactor(answer.onTwoLines ? 0.7 : 0.75)
+                            .fixedSize(horizontal: false, vertical: answer.onTwoLines)
                     }
                 }
                 .alignmentGuide(.answerLine) { $0[VerticalAlignment.center] }
                 if let approx = answer.solution.approx {
-                    Text(approx).font(.system(size: 13)).foregroundStyle(.secondary)
+                    // A path is as it is written, my_file and all.
+                    Text(["folder", "doc"].contains(answer.symbol) ? AttributedString(approx) : subscripted(approx, size: 13))
+                        .font(.system(size: 13)).foregroundStyle(CardText.quiet).minimumScaleFactor(0.85).lineLimit(1)
                 }
             }
             .lineLimit(1)
@@ -300,14 +339,36 @@ struct CardText {
     var swatch: Swatch?        // a colour, drawn in place of the sign
     var list: Completion.List? // completions offered for what is being typed, shown in place of an answer
     var astronomyImage: AstronomyPicture?
+    var activity: Activity.Order? // what the Mac is busy with, as it happens, in place of an answer
+    var rows: Int?   // how many rows of either it has room for, where that is fewer than it would show
 
-    static let inputSize: CGFloat = 14, answerSize: CGFloat = 22
+    static let inputSize: CGFloat = 14, answerSize: CGFloat = 22, longSize: CGFloat = 17
+    // What is said beside the answer. On the obsidian glass the system's grey sinks into the black.
+    static var quiet: AnyShapeStyle { Chrome.pill ? AnyShapeStyle(Color.white.opacity(0.66)) : AnyShapeStyle(.secondary) }
+    // Broken, on two lines, between one solution and the next, and a digest, which has no place to break, in half.
+    var broken: String {
+        guard onTwoLines else { return solution.exact }
+        if let r = solution.exact.range(of: "), (") { return solution.exact.replacingCharacters(in: r, with: "),\n(") }
+        guard !solution.exact.contains(" ") else { return solution.exact }
+        let half = solution.exact.index(solution.exact.startIndex, offsetBy: (solution.exact.count + 1) / 2)
+        return solution.exact[..<half] + "\n" + solution.exact[half...]
+    }
+    // An answer in words too long for one line at three quarters of its size.
+    var onTwoLines: Bool {
+        guard answer == nil, list == nil, !verbatim, !isAstronomy else { return false }
+        return (solution.exact as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: CardText.answerSize)]).width * 0.78 > 405
+    }
     static let imageSize: CGFloat = 80
     var isAstronomy: Bool { symbol == "moon.stars" }
 
     static func of(_ typed: String) -> CardText? {
         guard let found = Solver.answer(typed) else { return nil }
+        if let order = Activity.asked(typed) {
+            let line = Command.parse(typed)
+            return CardText(solution: Solution(exact: found.solution.exact, approx: line?.solution.approx ?? "By app, updated every second; 100% is one of the \(ProcessInfo.processInfo.activeProcessorCount) cores"), symbol: found.symbol, activity: order)
+        }
         if Command.parse(typed) != nil { return CardText(solution: found.solution, verbatim: true, symbol: found.symbol) }
+        if let l = Brew.asked(typed) != nil ? Lookup.parse(typed) : nil, l.verbatim { return CardText(solution: l.solution, input: t(l.asked), verbatim: true, symbol: l.symbol) }
         let d = found.details
         if Astronomy.marked(typed) {
             let input = typed.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -328,6 +389,8 @@ struct CardText {
             line = short
             if solution.approx == nil { solution.approx = "\(count) terms; rest the pointer here for all of them" }
         }
+        // 2 < 3 is True, and need not be said to be 2 < 3 again beneath.
+        if let approx = solution.approx, let input = found.interpretation?.plain, input.contains(approx) { solution.approx = nil }
         return CardText(solution: solution, input: found.interpretation, answer: line, notes: found.notes, symbol: found.symbol, swatch: found.swatch)
     }
 
@@ -357,17 +420,33 @@ struct CardText {
     // the input above and a stacked fraction in the answer, with ten points clear above and below.
     private func tall(_ m: Math, _ size: CGFloat) -> CGFloat { let b = Typesetter.box(m, size); return ceil(b.ascent + b.descent + 4) }
     // The input's own line, without the gap under it.
-    var inputHeight: CGFloat { input.map { tall($0, CardText.inputSize) } ?? 0 }
+    var inputHeight: CGFloat {
+        guard let height = input.map({ tall($0, CardText.inputSize) }) else { return 0 }
+        return height > 24 ? height + 5 : height   // a matrix or a fraction stands clear of the answer under it
+    }
 
     // The card for a list of completions: what fits where the caret is, with the chosen one marked.
     static func offering(_ list: Completion.List) -> CardText {
-        CardText(solution: Solution(exact: "", approx: nil), symbol: "moon.stars", list: list)
+        CardText(solution: Solution(exact: "", approx: nil), symbol: list.stage == .package ? "shippingbox" : list.stage == .country ? "globe" : "moon.stars", list: list)
+    }
+
+    // A card of rows can do with fewer, down to three; any other is the one height.
+    private var mostRows: Int { list.map { min($0.items.count, CompletionFace.most) } ?? (activity == nil ? 0 : ActivityFace.most) }
+    var shownRows: Int { min(rows ?? mostRows, mostRows) }
+    var heights: [(rows: Int?, height: CGFloat)] {
+        guard mostRows > 3 else { return [(nil, height)] }
+        return (3...mostRows).reversed().map { n in
+            var card = self
+            card.rows = n
+            return (n, card.height)
+        }
     }
 
     var height: CGFloat {
-        if let list { return CompletionFace.height(list) }
+        if list != nil { return CompletionFace.height(shownRows) }
+        if activity != nil { return ActivityFace.height(shownRows) }
         let inputHeight = input == nil ? 0 : self.inputHeight + 2
-        let answerHeight = answer.map { tall($0, CardText.answerSize) } ?? 27
+        let answerHeight = answer.map { tall($0, CardText.answerSize) } ?? (onTwoLines ? 43 : 27)
         let total = 20 + inputHeight + answerHeight + (solution.approx == nil ? 0 : 19)
         let minimum = astronomyImage == nil ? Chrome.cardHeight : Self.imageSize + 24
         return min(max(minimum, total), 160)
@@ -383,15 +462,16 @@ struct CompletionFace: View {
     let list: Completion.List
     let symbol: String
 
-    static let rows = 6, rowHeight: CGFloat = 28
-    static func height(_ list: Completion.List) -> CGFloat {
-        20 + 18 + CGFloat(min(list.items.count, rows)) * rowHeight + 20
-    }
+    let rows: Int
+    static let most = 6, rowHeight: CGFloat = 28
+    static func height(_ rows: Int) -> CGFloat { 20 + 18 + CGFloat(rows) * rowHeight + 20 }
     // A click on a row chooses it, as Tab does. Set by the app, which keeps the list.
     static var choose: (Int) -> Void = { _ in }
 
     private var heading: String {
         switch list.stage {
+        case .country: return "Countries matching “\(list.fragment)”"
+        case .package: return "Homebrew packages matching “\(list.fragment)”"
         case .function: return list.fragment.isEmpty ? "Astronomy: choose a function" : "Functions matching “\(list.fragment)”"
         case .argument(let function, _, let first):
             let parameter = list.parameter ?? first
@@ -399,12 +479,12 @@ struct CompletionFace: View {
         }
     }
 
-    // The whole list in a scroll view of six rows, as Spotlight's own list is: the trackpad moves it
+    // The whole list in a scroll view of up to six rows, as Spotlight's own list is: the trackpad moves it
     // smoothly, with its momentum, and the wheel a line at a time. The arrows glide the highlight to
     // the next row, and the list along only as far as keeps it in view. The scroll view is the same
     // one from key to key, as the card is only given new contents, so where it was scrolled to stays.
     var body: some View {
-        let glide = Animation.spring(response: 0.22, dampingFraction: 0.9)
+        let glide: Animation? = Motion.reduced ? nil : .spring(duration: 0.22, bounce: 0)
         HStack(alignment: .top, spacing: 0) {
             Image(systemName: symbol)
                 .font(.system(size: 17, weight: .medium))
@@ -434,16 +514,16 @@ struct CompletionFace: View {
                                 .animation(glide, value: list.selected)
                         }
                     }
-                    .scrollIndicators(list.items.count > CompletionFace.rows ? .automatic : .never)
-                    .frame(height: CGFloat(min(list.items.count, CompletionFace.rows)) * CompletionFace.rowHeight)
+                    .scrollIndicators(list.items.count > rows ? .automatic : .never)
+                    .frame(height: CGFloat(rows) * CompletionFace.rowHeight)
                     .onChange(of: list.selected) { _, chosen in
                         withAnimation(glide) { proxy.scrollTo(chosen) }
                     }
                     // A new list, as each key typed makes, starts from its top.
                     .onChange(of: list.items.map(\.insertion)) { _, _ in proxy.scrollTo(0, anchor: .top) }
                 }
-                Text("↑ ↓ or scroll to move · Click, Tab or Return to complete · Esc to close")
-                    .font(.system(size: 11)).foregroundStyle(.tertiary).lineLimit(1)
+                Text(list.stage.isName ? "↑ ↓ or scroll to move · Click or Tab to complete · Esc to close" : "↑ ↓ or scroll to move · Click, Tab or Return to complete · Esc to close")
+                    .font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1)
                     .frame(height: 20, alignment: .center)
             }
             .padding(.trailing, 16)
@@ -453,11 +533,15 @@ struct CompletionFace: View {
     }
 
     private func row(_ item: Completion.Item, chosen: Bool) -> some View {
-        HStack(spacing: 12) {
-            Text(verbatim: item.title).font(.system(size: 15, design: .monospaced)).lineLimit(1).layoutPriority(1)
-            Spacer(minLength: 8)
-            Text(subscripted(item.detail, size: 12)).font(.system(size: 12)).lineLimit(1).truncationMode(.tail)
-                .foregroundStyle(chosen ? AnyShapeStyle(Color.white.opacity(0.85)) : AnyShapeStyle(.secondary))
+        let title = Text(verbatim: item.title).font(.system(size: 15, design: .monospaced)).lineLimit(1).layoutPriority(1)
+        // A formula has its subscripts, B_λ; a name of a function in an example is no formula.
+        let detail = Text(item.function == nil ? AttributedString(item.detail) : subscripted(item.detail, size: 12)).font(.system(size: 12)).lineLimit(1)
+            .foregroundStyle(chosen ? AnyShapeStyle(Color.white.opacity(0.85)) : AnyShapeStyle(.secondary))
+        return ViewThatFits(in: .horizontal) {
+            HStack(spacing: 12) { title; Spacer(minLength: 8); detail.fixedSize() }
+            HStack(spacing: 12) { title; Spacer(minLength: 8); detail.truncationMode(.tail).frame(minWidth: 90, idealWidth: 90, alignment: .trailing) }
+            // Where all there would be room for is …, nothing.
+            HStack(spacing: 0) { title; Spacer(minLength: 0) }
         }
         .foregroundStyle(chosen ? AnyShapeStyle(Color.white) : AnyShapeStyle(.primary))
         .animation(.easeOut(duration: 0.12), value: chosen)

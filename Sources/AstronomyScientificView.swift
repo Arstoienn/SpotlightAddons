@@ -1,5 +1,4 @@
 import SwiftUI
-import Charts
 
 // Domain views use the actual computed samples; geometric diagrams name their coordinate model.
 struct AstronomyScientificView: View {
@@ -115,7 +114,8 @@ struct AstronomyScientificView: View {
                 // Above the horizon in the label colour, below it faint.
                 let color:Color = alt >= 0 ? .primary : .secondary.opacity(0.4)
                 ctx.fill(Path(ellipseIn:CGRect(x:p.x-3,y:p.y-3,width:6,height:6)),with:.color(color))
-                safeLabel(ctx,item["label"] as? String ?? "",point:p,size:size,color:color,occupied:&occupied)
+                let label = item["label"] as? String ?? ""
+                safeLabel(ctx,AstronomyWorkingText.body(label) ?? label,point:p,size:size,color:color,occupied:&occupied)
             }
         }
     }

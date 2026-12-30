@@ -59,22 +59,22 @@ expect("x+1=x", "No solution")
 
 // Higher degree and irrational coefficients, numerically
 expect("x^3-6x^2+11x-6=0", "x = 1, 2, 3")
-expect("x^3=2", "x ≈ 1.25992")
-expect("x^2=pi", "x ≈ ±1.77245")
+expect("x^3=2", "x = ∛2", "≈ 1.25992")
+expect("x^2=pi", "x = ±√π", "≈ ±1.77245")
 expect("x^4=16", "x = ±2")
 
 // Not polynomials
 expect("2^x=8", "x = 3")
-expect("e^x=10", "x ≈ 2.30259")
+expect("e^x=10", "x = ln(10)", "≈ 2.30259")
 expect("sqrt(x)=3", "x = 9")
 expect("√x=3", "x = 9")
-expect("ln x=1", "x ≈ 2.71828")
+expect("ln x=1", "x = e", "≈ 2.71828")
 expect("sin(x rad)=0.5", "x = π/6, 5π/6", "≈ 0.524, 2.618 = 30°, 150°, for 0 ≤ x ≤ 2π")
 expect("1/x=4", "x = 1/4", "≈ 0.25")
 expect("tan(x rad)=x", "x ≈ −7.72525, −4.49341, 0, 4.49341, 7.72525, …", approxAny: true)
 expect("sin(x rad)^2=0", "x = 0, π, 2π", "≈ 0, 3.142, 6.283 = 0°, 180°, 360°, for 0 ≤ x ≤ 2π")
 expect("sin(x^2 rad)=0", "x ≈ −2.50663, −1.77245, 0, 1.77245, 2.50663, …", approxAny: true)
-expect("e^x=-1", "No real solutions found", "The interval −1000 ≤ x ≤ 1000 was searched.")
+expect("e^x=-1", "No real solutions", "A power of a positive number is always positive.")
 
 // An angle is given from 0 to 2π, and in degrees: the unknown only inside sin, cos and tan
 expect("(20^2*sin(2x rad))/9.81=20", "x ≈ 0.256332, 1.31446, 3.39792, 4.45606", "≈ 14.6867°, 75.3133°, 194.687°, 255.313°, for 0 ≤ x ≤ 2π")
@@ -306,17 +306,17 @@ expect("g=9.8", nil)
 expect("1/0=1", nil)
 
 // Digests, of the text as typed; in hexadecimal they are not numbers to do sums with
-expect(#"SHA256("hello")"#, "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824", "SHA-256 digest of 5 bytes, in hexadecimal")
-expect(#"sha256("hello")"#, "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824", approxAny: true)
-expect("Sha256(hello)", "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824", approxAny: true)
-expect(#"sha256("")"#, "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", "SHA-256 digest of 0 bytes, in hexadecimal")
-expect(#"sha256("abc")"#, "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad", approxAny: true)
-expect(#"SHA1("hello")"#, "aaf4c61ddcc5e8a2dabede0f3b482cd9aea9434d", "SHA-1 digest of 5 bytes, in hexadecimal")
-expect(#"sha256("hello", decimal)"#, "20329878786436204988385760252021328656300425018755239228739303522659023427620", "SHA-256 digest of 5 bytes, in decimal")
-expect(#"sha1("hello", binary)"#, "101010101111010011000110000111011101110011000101…", "SHA-1 digest of 5 bytes, in binary")
-expect(#"sha256("a, b")"#, "4a479db6af79906e7200f9560d9af890f0077e394e3ae44cbd2a2bb3ba5c2c2d", "SHA-256 digest of 4 bytes, in hexadecimal")
-expect(#"sha256("f(x) = 1")"#, "44daafd1796bff53b436eef5ef7b02b05ad41dd04e12ab3846978b49c9afe270", approxAny: true)
-expect(#"sha256(2+2)"#, "1acf86226c68c1485ca3939884c43ed99abeea344e806548af7ee813c1c0cff3", approxAny: true)
+expect(#"SHA256("hello")"#, "2cf24dba5fb0a30e26e83b2ac5b9…", "SHA-256 digest of 5 bytes, in hexadecimal")
+expect(#"sha256("hello")"#, "2cf24dba5fb0a30e26e83b2ac5b9…", approxAny: true)
+expect("Sha256(hello)", "2cf24dba5fb0a30e26e83b2ac5b9…", approxAny: true)
+expect(#"sha256("")"#, "e3b0c44298fc1c149afbf4c8996f…", "SHA-256 digest of 0 bytes, in hexadecimal")
+expect(#"sha256("abc")"#, "ba7816bf8f01cfea414140de5dae…", approxAny: true)
+expect(#"SHA1("hello")"#, "aaf4c61ddcc5e8a2dabede0f3b48…", "SHA-1 digest of 5 bytes, in hexadecimal")
+expect(#"sha256("hello", decimal)"#, "2032987878643620498838576025…", "SHA-256 digest of 5 bytes, in decimal")
+expect(#"sha1("hello", binary)"#, "1010101011110100110001100001…", "SHA-1 digest of 5 bytes, in binary")
+expect(#"sha256("a, b")"#, "4a479db6af79906e7200f9560d9a…", "SHA-256 digest of 4 bytes, in hexadecimal")
+expect(#"sha256("f(x) = 1")"#, "44daafd1796bff53b436eef5ef7b…", approxAny: true)
+expect(#"sha256(2+2)"#, "1acf86226c68c1485ca3939884c4…", approxAny: true)
 expect(#"sha256("hello")+1"#, nil)
 expect(#"x=sha256("hello")"#, nil)
 expect(#"sha256("hello", decimal)/10^76"#, "≈ 2.03299")
@@ -339,7 +339,7 @@ expect("x/2+x/2", "= x")
 expect("theta+2theta", "= 3θ")
 expect("2x*3x", "= 6x²")
 expect("(m^4*q^4*z^-1)(mq^5*z^3)", "= m⁵q⁹z²")
-expect("x^3/x", "= x²")
+expect("x^3/x", "= x²", "For x ≠ 0")
 expect("6x^2y/(3x)", "= 2xy")
 expect("2x/y+3x/y", "= 5x/y")
 expect("a^2b^-1*b^3", "= a²b²")
@@ -351,8 +351,8 @@ expect("(a+b)^2", "= a² + 2ab + b²")
 expect("x^2-5x+6", "= (x − 2)(x − 3)", "Factorised")
 expect("x^6-7x^4+14x^2-8", "= (x + 2)(x + 1)(x − 1)(x − 2)(x² − 2)", "Factorised")
 expect("2x^2-8", "= 2(x + 2)(x − 2)", "Factorised")
-expect("x^2+1", nil)
-expect("x^2", nil)
+expect("x^2+1", "Insufficient information", "A value is required for x.")
+expect("x^2", "x · x", "A value is required for x.")
 expect("ab+ac+d", nil)
 expect("wi-fi", nil)
 expect("rock+roll", nil)
@@ -455,7 +455,7 @@ expect("x^2=4 apple", nil)
 
 // Solved directly where there is a formula for it: the search only reaches ±1000
 expect("log(n)=5", "n = 100000")
-expect("ln(x)=10", "x ≈ 22026.5")
+expect("ln(x)=10", "x = e¹⁰", "≈ 22026.5")
 expect("sqrt(x)=50", "x = 2500")
 expect("log(n)=499", "n = 10⁴⁹⁹", "Too large to be written out as a decimal.")
 expect("log(x)=-400", "x = 10^−400", "Too small to be written out as a decimal.")
@@ -716,11 +716,7 @@ expectDetails("2n^2+3n+1=0", "2n² + 3n + 1 = 0", [("Finding two numbers with pr
 expectDetails("2x+3=11", "2x + 3 = 11", [("Subtracting 3 on both sides", "2x = 8"),
                ("Dividing both sides by 2", "x = 8/2 = 4")], ["x = 4"])
 expectDetails("3x=2", "3x = 2", [("Dividing both sides by 3", "x = 2/3")], ["x = 2/3 ≈ 0.666667"])
-expectDetails("2n^2=10", "2n² = 10", [("Subtracting the right-hand side from both sides", "2n² − (10) = 0"),
-               ("Collecting like terms", "2n² − 10 = 0"),
-               ("Multiplying both sides by 1/2", "n² − 5 = 0"),
-               ("Isolating n²", "n² = 5"),
-               ("Taking the square root", "n = ±√5")],
+expectDetails("2n^2=10", "2n² = 10", [("Dividing both sides by 2", "n² = 5"), ("Taking the square root of both sides", "n = √5  or  n = −√5")],
               ["n = −√5 ≈ −2.23607", "n = √5 ≈ 2.23607"])
 expectDetails("2x^2+3x-1=0", "2x² + 3x − 1 = 0", [("Identifying the quadratic coefficients", "a = 2,  b = 3,  c = −1"),
                ("Evaluating the discriminant", "b² − 4ac = 3² − 4·2·(−1) = 17"),
@@ -738,18 +734,16 @@ expectDetails("x^2-2x+1=0", "x² − 2x + 1 = 0", [("Finding two numbers with pr
                ("Zero-product property", "x − 1 = 0"),
                ("Solving each linear factor", "x = 1")], ["x = 1"])
 expectDetails("(x+1)(x-1)=3", "(x + 1)(x − 1) = 3", [("Expanding brackets and collecting like terms", "x² − 1 = 3"),
-               ("Subtracting the right-hand side from both sides", "x² − 1 − (3) = 0"),
-               ("Collecting like terms", "x² − 4 = 0"),
+               ("Subtracting 3 from both sides", "x² − 4 = 0"),
                ("Finding two numbers with product ac and sum b", "ac = −4,  b = 0:  2 and −2"),
                ("Splitting the middle term", "x² + 2x − 2x − 4 = 0"),
                ("Grouping in pairs", "x(x + 2) − 2(x + 2) = 0"),
                ("Factorising", "(x + 2)(x − 2) = 0"),
                ("Zero-product property", "x + 2 = 0 or x − 2 = 0"),
                ("Solving each linear factor", "x = −2 or x = 2")])
-expectDetails("x^3-6x^2+11x-6=0", "x³ − 6x² + 11x − 6 = 0", [("Factorising", "(x − 1)(x − 2)(x − 3) = 0")], ["x = 1", "x = 2", "x = 3"])
-expectDetails("x^3=2", "x³ = 2", [("Subtracting the right-hand side from both sides", "x³ − (2) = 0"),
-               ("Collecting like terms", "x³ − 2 = 0"),
-               ("Isolating x³", "x³ = 2"), ("Taking the cube root", "x ≈ 1.25992")], ["x ≈ 1.25992"])
+expectDetails("x^3-6x^2+11x-6=0", "x³ − 6x² + 11x − 6 = 0", [("Applying the factor theorem", "1³ − 6(1)² + 11(1) − 6 = 0"), ("Dividing by (x − 1)", "(x − 1)(x² − 5x + 6) = 0"),
+               ("Factorising the quadratic", "(x − 1)(x − 2)(x − 3) = 0"), ("Equating each factor to zero", "x = 1  or  x = 2  or  x = 3")], ["x = 1", "x = 2", "x = 3"])
+expectDetails("x^3=2", "x³ = 2", [("Taking the cube root of both sides", "x = ∛2")], ["x = ∛2 ≈ 1.25992"])
 expectDetails("sin(n rad)=1", "sin(n) = 1", [("Stating the general solution", "n = π/2 + 2kπ, k ∈ ℤ")], ["n = π/2 ≈ 1.571 (90°)"],
               note: "These are the solutions for 0 ≤ n ≤ 2π; further solutions lie outside this interval.")
 expectDetails("sin(x rad)=0.5", "sin(x) = 0.5", [("Stating the general solution", "x = π/6 + 2kπ or x = 5π/6 + 2kπ, k ∈ ℤ")],
@@ -777,20 +771,18 @@ expectDetails("2^x=8", "2^x = 8", [("Expressing both sides as powers of 2", "2^x
 expectDetails("10=0.1^x", "10 = 0.1^x", [("Interchanging the sides", "0.1^x = 10"),
                ("Expressing both sides as powers of 10", "(10^−1)^x = 10¹"),
                ("Multiplying the exponents", "10^−x = 10¹"),
-               ("Equating the exponents", "−x = 1")], ["x = −1"])
+               ("Equating the exponents", "−x = 1"), ("Multiplying both sides by −1", "x = −1")], ["x = −1"])
 expectDetails("4^x=8", "4^x = 8", [("Expressing both sides as powers of 2", "(2²)^x = 2³"),
                ("Multiplying the exponents", "2^(2x) = 2³"),
                ("Equating the exponents", "2x = 3"),
-               ("Hence", "x = 3/2")])
-expectDetails("3^x=10", "3^x = 10", [("Taking the logarithm of both sides", "ln(3^x) = ln 10"),
-               ("Applying the power rule for logarithms", "x·ln 3 = ln 10"),
-               ("Dividing by ln 3", "x = ln 10/ln 3")])
-expectDetails("e^x=10", "e^x = 10", [("Taking the natural logarithm of both sides", "ln(e^x) = ln 10"),
-               ("Simplifying", "x = ln 10")],
-              ["x ≈ 2.30259"])
-expectDetails("ln x=1", "ln(x) = 1", [("Rewriting in exponential form", "x = e¹")])
-expectDetails("log x=2", "log(x) = 2", [("Rewriting in exponential form", "x = 10²")])
-expectDetails("√x=3", "√x = 3", [("Squaring both sides", "x = 3²")], ["x = 9"])
+               ("Dividing both sides by 2", "x = 3/2")], ["x = 3/2 = 1.5"])
+expectDetails("3^x=10", "3^x = 10", [("Taking the logarithm of both sides", "ln(3^x) = ln(10)"),
+               ("Applying the power rule for logarithms", "x·ln(3) = ln(10)"),
+               ("Dividing by ln(3)", "x = ln(10)/ln(3)")], ["x = ln(10)/ln(3) ≈ 2.0959"])
+expectDetails("e^x=10", "e^x = 10", [("Taking the natural logarithm of both sides", "x = ln(10)")], ["x = ln(10) ≈ 2.30259"])
+expectDetails("ln x=1", "ln(x) = 1", [("Rewriting in exponential form", "x = e")], ["x = e ≈ 2.71828"])
+expectDetails("log x=2", "log(x) = 2", [("Rewriting in exponential form", "x = 100")], ["x = 100"])
+expectDetails("√x=3", "√x = 3", [("Squaring both sides", "x = 9")], ["x = 9"])
 expectDetails("x^2+sin(x rad)=1", "x² + sin(x) = 1",
               [("Solving numerically", "x² + sin(x) − 1 = 0")])
 expectDetails("sin(x deg)=0.5", "sin(x°) = 0.5", [("Stating the general solution", "x = 30° + 360°k or x = 150° + 360°k, k ∈ ℤ")],
@@ -820,7 +812,7 @@ expectDetails(#"PES=\frac{\frac{120000-80000}{80000}}{\frac{250-200}{200}}"#,
 expectDetails("cost=12*3+4", "cost = 12·3 + 4", [("Multiplying", "cost = 36 + 4"),
                ("Adding", "cost = 40")])
 
-expectDetails("F_n=20cos(60°)", "F_n = 20cos(60°)", [("Evaluating the function", "F_n = 20·0.5"),
+expectDetails("F_n=20cos(60°)", "F_n = 20cos(60°)", [("Writing in the exact values", "F_n = 20·1/2"),
                ("Multiplying", "F_n = 10")])
 
 expectDetails("12*3+4", "12·3 + 4", [("Multiplying", "= 36 + 4"),
@@ -845,7 +837,7 @@ if let d = Solver.details(#"sha1("hello", binary)"#) {
 expectDetails(#"SHA256("hello")"#, #"SHA-256("hello")"#,
               [("Encoding the message as UTF-8", "68 65 6c 6c 6f"),
                ("Applying SHA-256", "The message is padded to a multiple of 512 bits and compressed block by block, which gives a digest of 256 bits.")],
-              ["2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824"])
+              ["2cf24dba 5fb0a30e 26e83b2a c5b9e29e", "1b161e5c 1fa7425e 73043362 938b9824"])
 
 expectDetails("xb+xc", "xb + xc", [("Taking out the common factor", "= x(b + c)")], ["= x(b + c)"])
 expectDetails("2x+3x", "2x + 3x", [("Collecting like terms", "= 5x")], ["= 5x"])
@@ -938,9 +930,7 @@ expectDetails("0=20t-0.5g*t^2", "0 = 20t − 0.5g·t²", [("Substituting g = 9.8
                ("Writing in standard form", "4.9t² − 20t = 0"),
                ("Evaluating the discriminant", "b² − 4ac = (−20)² − 4·4.9·0 = 400"),
                ("Applying the quadratic formula", "t = (−b ± √(b² − 4ac))/2a = (20 ± √400)/9.8")], ["t = 0", "t ≈ 4.08163"])
-expectDetails("x^2=pi", "x² = π", [("Collecting all terms on the left", "x² − 3.14159 = 0"),
-               ("Isolating x²", "x² = 3.14159"),
-               ("Taking the square root", "x ≈ ±1.77245")])
+expectDetails("x^2=pi", "x² = π", [("Taking the square root of both sides", "x = √π  or  x = −√π")], ["x = −√π ≈ −1.77245", "x = √π ≈ 1.77245"])
 expectDetails("v=-(3-1)", "v = −(3 − 1)", [("Subtracting", "v = −2")])
 
 expectDetails(#"\sum_{k=0}^{10}k20"#, "∑(k = 0…10) k·20", [("Writing out the terms", "= 0·20 + 1·20 + 2·20 + … + 9·20 + 10·20"),
@@ -1125,7 +1115,7 @@ if Solver.copy("mean(1,2,3,4)") != "2.5" { failures += 1; print("FAIL copy of a 
 
 // Complex numbers, matrices, limits, LaTeX, and roots that are repeated
 for (typed, want) in [("(1+2i)*(3-i)", "= 5 + 5i"), ("i^2", "= −1"), ("e^(i*pi)", "= −1"), ("|3+4i|", "= 5"), ("sqrt(-1)*sqrt(-1)", "= −1"),
-                      ("(2+3i)/(1-i)", "= −1/2 + 5i/2"), ("3i+2i", "= 5i"), ("conj(3+4i)", "= 3 − 4i"), ("ln(-1)", "= 3.14159i"),
+                      ("(2+3i)/(1-i)", "= −1/2 + 5i/2"), ("3i+2i", "= 5i"), ("conj(3+4i)", "= 3 − 4i"), ("ln(-1)", "= πi"),
                       ("det([[1,2],[3,4]])", "= −2"), ("inv([[1,2],[3,4]])", "[[−2, 1], [3/2, −1/2]]"), ("transpose([[1,2,3],[4,5,6]])", "[[1, 4], [2, 5], [3, 6]]"),
                       ("rank([[1,2],[2,4]])", "= 1"), ("dot([1,2,3],[4,5,6])", "= 32"), ("cross([1,2,3],[4,5,6])", "[−3, 6, −3]"), ("norm([3,4])", "= 5"),
                       ("[[1,2],[3,4]]*[[0,1],[1,0]]", "[[2, 1], [4, 3]]"), ("[[1,2],[3,4]]^2", "[[7, 10], [15, 22]]"), ("[[1,2],[3,4]]*[1,1]", "[3, 7]"),
@@ -1179,7 +1169,7 @@ for (typed, want) in [("v=u+at, u=2, a=3, t=4", "v = 14"), ("s=ut+1/2at^2, u=0, 
                       ("quartile([1,2,3,4,5,6,7,8],1)", "= 11/4"), ("percentile([1,2,3,4,5],50)", "= 3"), ("corr([1,2,3],[2,4,6])", "= 1"), ("linreg([1,2,3],[2,4,6])", "y = 2x"),
                       ("1<x<5", "1 < x < 5"), ("x>1 && x<5", "1 < x < 5"), ("x<1 or x>5", "x < 1 or x > 5"), ("x^2>4 && x<10", "x < −2 or 2 < x < 10"), ("x>5 && x<1", "No solution"),
                       ("SIN(30°)", "= 1/2"), ("Sqrt(16)", "= 4"), ("NCR(5,2)", "= 10"), ("solve 2x+3=7", "x = 2"), ("2x+3=7 solve for x", "x = 2"), ("find x: 2x=6", "x = 3"),
-                      ("what is 15% of 80", "= 12"), ("2^(x+1)=3^x", "x ≈ 1.70951"), ("1/x+1/(x+1)=1", "x = (1 ± √5)/2"), ("1/x=2", "x = 1/2"), ("(x+1)/(x-1)=2", "x = 3"), ("2/(x-1)=x", "x = −1, 2"), ("x+1/x=3", "x = (3 ± √5)/2"), ("(x^2-1)/(x-1)=2", "No solution"), ("x/x=1", "x ∈ ℝ, x ≠ 0"), ("1/(x-2)+1/(x+2)=1/3", "x = 3 ± √13"), ("e^x=0", "No real solutions found")] as [(String, String?)] {
+                      ("what is 15% of 80", "= 12"), ("2^(x+1)=3^x", "x = ln(2)/(ln(3) − ln(2))"), ("1/x+1/(x+1)=1", "x = (1 ± √5)/2"), ("1/x=2", "x = 1/2"), ("(x+1)/(x-1)=2", "x = 3"), ("2/(x-1)=x", "x = −1, 2"), ("x+1/x=3", "x = (3 ± √5)/2"), ("(x^2-1)/(x-1)=2", "No solution"), ("x/x=1", "x ∈ ℝ, x ≠ 0"), ("1/(x-2)+1/(x+2)=1/3", "x = 3 ± √13"), ("e^x=0", "No real solutions")] as [(String, String?)] {
     let got = Solver.solve(typed)?.exact
     if let want, got != want { failures += 1; print("FAIL \(typed)\n  want \(want)\n  got  \(got ?? "nil")") }
 }
@@ -1238,7 +1228,7 @@ for typed in ["d_1=10,d_3=20,r", "u_1=12, u_5=29, d", "u_2=6, u_4=24, u_6=?", "u
 // A sum raised to a power, or sums multiplied, is written out
 for (typed, want) in [("(a+b)^2", "= a² + 2ab + b²"), ("(a-b)^2", "= a² − 2ab + b²"), ("(x+1)^3", "= x³ + 3x² + 3x + 1"), ("(x+1)(x-1)", "= x² − 1"),
                       ("(a+b)(c+d)", "= ac + ad + bc + bd"), ("2(a+b)^2", "= 2a² + 4ab + 2b²"), ("(a+b)^2-(a-b)^2", "= 4ab"), ("(a+b)^1", "= a + b"), ("(a+b)^0", "= 1"), ("(x-1)^1", "= x − 1"), ("(2a+3b)^2", "= 4a² + 12ab + 9b²"),
-                      ("x(b+c)", nil), ("3(x+1)", nil), ("(a+b)", nil)] as [(String, String?)] {
+                      ("x(b+c)", nil), ("3(x+1)", "3 · (x + 1)"), ("(a+b)", nil)] as [(String, String?)] {
     let got = Solver.solve(typed)?.exact
     if got != want { failures += 1; print("FAIL \(typed)\n  want \(want ?? "nil")\n  got  \(got ?? "nil")") }
 }
@@ -1459,6 +1449,23 @@ expect("color(display-p3 1 0 0)", "#FF0000", "xyY(0.6800, 0.3200, 0.2290); outsi
 expect("#FF5733 to xyy", "xyY(0.5671, 0.3550, 0.2832)", "#FF5733, near tomato")
 expect("2*3", "= 6")
 expect("tan + 1", nil)
+// Hex without its #, where it can be nothing else.
+expect("FF0000 + 0000FF", "#FF00FF", "rgb(255, 0, 255), which is fuchsia or magenta")
+expect("ff0000+0000ff", "#FF00FF", "rgb(255, 0, 255), which is fuchsia or magenta")
+expect("FF0000", "rgb(255, 0, 0)", "#FF0000, which is red")
+expect("(FF0000 + 0000FF) / 2", "#BC00BC", "rgb(188, 0, 188), near darkorchid")
+expect("red + 0000FF", "#FF00FF", "rgb(255, 0, 255), which is fuchsia or magenta")
+expect("#FF0000 + 000000", "#FF0000", "rgb(255, 0, 0), which is red")
+expect("FFFFFF - FF0000", "#00FFFF", "rgb(0, 255, 255), which is aqua or cyan")
+expect("mix(FF0000, 0000FF)", "#800080", "50% and 50% mixed: rgb(128, 0, 128), which is purple")
+expect("contrast(FFFFFF, 767676)", "4.54 : 1", "Contrast ratio. Meets AA for all text, and AAA for large text.")
+expect("FF5733 to hsl", "hsl(10.6, 100%, 60%)", "#FF5733, near tomato")
+expect("FF0000 / 0000FF", "Not a colour", "Dividing by a colour has no meaning in light, and a channel of 0 would be division by nought.")
+expect("100000 + 200000", "= 300000")
+expect("#FF0000 * 2", "#FF0000", Solver.solve("red * 2")?.approx)
+for typed in ["100000", "123456 - 23456", "1e5000", "12345F", "12345F to C", "1000cd", "1000dB", "3dec26", "3feb2026", "facade", "decade", "abcdef", "aabbcc", "12abcd + 3", "123456 in hex", "0xFF0000", "red + 123456"] where Colour.parse(typed) != nil {
+    failures += 1; print("FAIL \(typed) was taken for a colour")
+}
 // Logic circuits: equations in words, symbols or LaTeX; one expression; two sides compared.
 expect("s0 = a0 xor b0, c1 = a0 and b0, s1 = a1 xor b1 xor c1, Cout = (a1 and b1) or (c1 and (a1 xor b1))",
        "a_1, a_0, b_1, b_0 → s_0, c_1, s_1, Cout", "7 gates; a truth table of 16 rows")
@@ -1555,14 +1562,7 @@ expect("ab/2+1=4", "ab = 6", "a and b cannot be found separately from one equati
 expect("vcos(theta)=2.55", "Insufficient information", "A value is required for v or θ.")
 expect("vcos(theta)+v=3", "Insufficient information", "A value is required for v or θ.")
 expect("ab + 1 = a", "Insufficient information", "A value is required for a or b.")
-expectDetails("(ab)^2=16", "(ab)² = 16", [("Subtracting the right-hand side from both sides", "(ab)² − (16) = 0"),
-               ("Collecting like terms", "(ab)² − 16 = 0"),
-               ("Finding two numbers with product ac and sum b", "ac = −16,  b = 0:  4 and −4"),
-               ("Splitting the middle term", "(ab)² + 4ab − 4ab − 16 = 0"),
-               ("Grouping in pairs", "ab(ab + 4) − 4(ab + 4) = 0"),
-               ("Factorising", "(ab + 4)(ab − 4) = 0"),
-               ("Zero-product property", "ab + 4 = 0 or ab − 4 = 0"),
-               ("Solving each linear factor", "ab = −4 or ab = 4")],
+expectDetails("(ab)^2=16", "(ab)² = 16", [("Taking the square root of both sides", "ab = 4  or  ab = −4")],
               note: "a and b cannot be found separately from one equation.")
 expectCopy("12=1.8+4vcos(theta)", "2.55")
 expect("5g", nil)
@@ -1758,7 +1758,7 @@ for (typed, rule) in [("derivative(sin(x^2))", "sin derivative and chain rule"),
 }
 workingCheck(Solver.details("derivative(x^3,2)")?.steps.last?.math?.plain.contains("2") == true, "derivative point substitution missing")
 workingCheck(Solver.details("integrate(x^2,0,1)")?.steps.contains { $0.label == "Fundamental theorem of calculus" } == true, "definite-integral theorem missing")
-workingCheck(Solver.details("integrate(sin(3x))")?.steps.contains { $0.label == "Using a linear substitution" } == true, "integration substitution missing")
+workingCheck(Solver.details("integrate(sin(3x))")?.steps.contains { $0.note?.contains("with u = 3x") == true } == true, "integration substitution missing")
 workingCheck(Solver.details("integrate(x^2)")?.steps.contains { $0.label == "Adding the constant of integration" } == true, "the only integral step was removed")
 let fractionWorkingCases = ["2/3+1/6", "3/4-1/6", "(1/2+1/3)/(2/5)", "-2/3+5/6", "(2/3)^2+1/9", "0.25+0.5"]
     + (-3...3).flatMap { a in (2...6).map { b in "(\(a)/\(b)+\(b-2)/\(b+1))*2" } }

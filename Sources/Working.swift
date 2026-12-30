@@ -175,9 +175,9 @@ enum Working {
         }
         let difference = trim(sub(lp, rp))
         if !trim(rp).isEmpty {
-            steps.append(Step(label: "Subtracting the right-hand side from both sides",
-                              math: row(polynomial(lp, n), t(" − "), .group(polynomial(rp, n)), t(" = 0"))))
-            steps.append(Step(label: "Collecting like terms", math: row(polynomial(difference, n), t(" = 0"))))
+            let r = trim(rp), one = r.filter { $0 != 0 }.count == 1, moved = polynomial(r.map { $0 * (r.last! < 0 ? -1 : 1) }, n).plain
+            steps.append(Step(label: one ? (r.last! < 0 ? "Adding \(moved) to both sides" : "Subtracting \(moved) from both sides") : "Subtracting the right-hand side from both sides",
+                              math: row(polynomial(difference, n), t(" = 0"))))
         }
         if difference != target, let a = difference.last, let b = target.last, a != 0 {
             steps.append(Step(label: "Multiplying both sides by \(number(b / a).plain)", math: row(polynomial(target, n), t(" = 0"))))

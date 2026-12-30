@@ -96,7 +96,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // field emptied; Terminal coming to the front then closes Spotlight. A path is shown.
         Copying.shared.go = { [weak self] in
             guard let self else { return }
-            if let command = Command.parse(text) {
+            if let command = Command.of(text) {
                 if command.type() { watcher.clear() }
             } else {
                 Location.parse(text)?.show()
@@ -106,6 +106,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NotificationCenter.default.addObserver(forName: Rates.changed, object: nil, queue: .main) { [weak self] _ in
             guard let self, panel.isVisible, !detail.isOpen, Currency.conversion(text) != nil else { return }
             _ = present()
+        }
+        NotificationCenter.default.addObserver(forName: Addresses.changed, object: nil, queue: .main) { [weak self] _ in
+            guard let self, !detail.isOpen, case .lookup? = Analyzer.read(text)?.intent else { return }
+            _ = present()
+        }
+        // Homebrew's list read, or a page on how a program is used come: made again with it.
+        NotificationCenter.default.addObserver(forName: Brew.changed, object: nil, queue: .main) { [weak self] _ in
+            guard let self, !panel.isVisible, Brew.asked(text) != nil else { return }
+            update(text)
+        }
+        NotificationCenter.default.addObserver(forName: Guide.changed, object: nil, queue: .main) { [weak self] _ in
+            guard let self, detail.isOpen, Brew.asked(text) != nil else { return }
+            detail.close(animated: false)
+            panel.reveal()
+            expand(byKey: true)
         }
         NotificationCenter.default.addObserver(forName: AstronomyEngine.changed, object: nil, queue: .main) { [weak self] notice in
             guard let self, notice.object as? String == text, !detail.isOpen, Astronomy.marked(text) else { return }
@@ -127,9 +142,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             switch key {
             case .up, .down:
                 list.selected = min(max(list.selected + (key == .up ? -1 : 1), 0), list.items.count - 1)
+                list.moved = true
                 completion = list
                 _ = present()
             case .tab, .returnKey:
+                // brew coffee may be only something to search for: Return is Spotlight's until one has been chosen.
+                if key == .returnKey, list.stage.isName, !list.moved { return false }
                 guard let edit = Completion.choose(list, in: Astronomy.catalogue) else { return true }
                 // Written after the key is let go of, not inside the keyboard's event tap.
                 DispatchQueue.main.async { [weak self] in self?.watcher.write(edit.text, selecting: edit.selection) }
@@ -143,7 +161,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return key == .returnKey && returnTaken()
     }
 
-    // Return copies only with the pointer resting on the card or its panel.
+    // Return copies only with the pointer resting on the card or its panel: the line it is on, or the answer.
     func returnTaken() -> Bool {
         guard panel.isVisible else { return false }
         // A line after > is no search: Return types it in Terminal wherever the pointer is,
@@ -160,10 +178,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             return true
         }
         guard Prefs.returnCopies, detail.isOpen || panel.frame.contains(NSEvent.mouseLocation) else { return false }
+        // The line of the working the pointer is on, lit, is what is copied; anywhere else, the answer.
+        if detail.isOpen, RowTargetView.copyLit() { return true }
         // Otherwise a command is typed in Terminal only for a pointer moved onto the card, as
         // expand() asks, never one the card came up under. One that cannot be typed is taken
         // and does nothing, so that Spotlight does not open its first result instead.
-        if let command = Command.parse(text), command.typeable {
+        if let command = Command.of(text), command.typeable {
             let pointer = NSEvent.mouseLocation
             guard hypot(pointer.x - pointerAtCard.x, pointer.y - pointerAtCard.y) > 2 else { return false }
         }
@@ -198,10 +218,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             Memory.clip = copied.flatMap { Double($0.replacingOccurrences(of: "−", with: "-")) }
         }
         // After @, what fits where the caret is, unless Escape put the list away at this very text.
-        let offered = Options.astronomy && text != dismissed ? Completion.list(text, caret: watcher.selection()?.location, in: Astronomy.catalogue) : nil
+        let place = watcher.selection()?.location
+        let offered = text == dismissed ? nil : Brew.list(text, caret: place) ?? Country.list(text, caret: place) ?? (Options.astronomy ? Completion.list(text, caret: place, in: Astronomy.catalogue) : nil)
         if dismissed != nil, text != dismissed { dismissed = nil }
         // The choice kept while the same things are offered, as when only the caret moved.
-        if var offered, let before = completion, before.items == offered.items { offered.selected = before.selected; completion = offered } else { completion = offered }
+        if var offered, let before = completion, before.items == offered.items { offered.selected = before.selected; offered.moved = before.moved; completion = offered } else { completion = offered }
         guard completion != nil || Solver.solve(text) != nil else {
             let foreign = text.unicodeScalars.filter { $0.value > 0x7F }.count
             Log.note("typed \(text.count) characters\(foreign > 0 ? " (\(foreign) not ASCII)" : ""): nothing to show")
@@ -252,11 +273,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // Everything has an answer to copy but a number typed by itself. (Working out what the
         // answer is waits until it is asked for: this runs at every keystroke.)
         // A command has a button to type it in Terminal, but none where it cannot be typed.
-        let command = Command.parse(text)
+        let command = Command.of(text)
         let place = command == nil ? Location.parse(text) : nil
         Copying.shared.isCommand = command != nil
         Copying.shared.isPlace = place != nil
-        Copying.shared.available = completion == nil && (!Astronomy.marked(text) || Solver.copy(text) != nil) && (command.map(\.typeable) ?? (Copying.shared.isPlace || NumberFacts.parse(Latex.plain(text)) == nil))
+        Copying.shared.available = completion == nil && (card.activity == nil || command != nil) && (!Astronomy.marked(text) || Solver.copy(text) != nil) && (command.map(\.typeable) ?? (Copying.shared.isPlace || NumberFacts.parse(Latex.plain(text)) == nil))
+        // Counted for as long as it is looked at, and no longer.
+        if card.activity != nil { ActivityFeed.shared.start() } else { ActivityFeed.shared.stop() }
         shown = text
         pointerAtCard = NSEvent.mouseLocation
         panel.show(card, window: geometry.window)
@@ -305,6 +328,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if now.alpha < 0.05 || (now.alpha < 0.95 && now.alpha < lastAlpha) { return lost("Spotlight's window at \(now.alpha)") }
         lastAlpha = now.alpha
         if placement.rect != nil { self.placement?.rect = now.rect }
+        // The panel reaches Spotlight's bottom edge, wherever its results have taken that since it opened.
+        if detail.isOpen, !moving, now.rect != .zero, let primary = NSScreen.screens.first?.frame.height {
+            detail.follow(spotlightBottom: primary - now.rect.maxY)
+        }
+        // A card under Spotlight's results goes down and up with them.
+        if panel.isBelow, !detail.isOpen, !moving, now.rect.origin == spotlight.origin { panel.place(now.rect) }
         // Spotlight wider or narrower, as it is in Applications and back from it: the card as wide as it
         // is now, measured again, and not the width it had when the card came up.
         if let width = lastWindowWidth, abs(now.windowWidth - width) > 0.5, let geometry = watcher.geometry() {
@@ -318,6 +347,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         framesSinceModeLook += 1
         if framesSinceModeLook >= 8 {
             framesSinceModeLook = 0
+            // While its window fills the screen, the panel's height is had from its results.
+            if let measured = watcher.geometry(), !measured.placement.settled { self.placement?.rect = measured.window }
             if !watcher.searching() {
                 Log.note("Spotlight went into one of its modes")
                 detail.close(animated: false)
@@ -363,9 +394,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // to the pointer, not the pointer to the card.
         let pointer = NSEvent.mouseLocation
         guard byKey || hypot(pointer.x - pointerAtCard.x, pointer.y - pointerAtCard.y) > 2 else { return }
-        guard !detail.isOpen, let answer = CardText.of(text), let details = Solver.details(text) else { return }
+        guard !detail.isOpen, let answer = CardText.of(text), answer.activity == nil, let details = Solver.details(text) else { return }
         // Spotlight as it is now: its list grows and shrinks with what is typed without moving it.
-        let now = placement.flatMap { SpotlightWatcher.panel($0)?.rect } ?? spotlight
+        let now = watcher.geometry()?.window ?? placement.flatMap { SpotlightWatcher.panel($0)?.rect } ?? spotlight
         let primary = NSScreen.screens.first?.frame.height ?? 0
         detail.show(answer, details, from: panel.frame, spotlightBottom: now == .zero ? nil : primary - now.maxY, level: panel.level,
                     onCovered: { [weak self] in self?.panel.conceal() },
@@ -379,6 +410,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         astronomyExpandRequested = nil
         keys.isOn = false
         completion = nil
+        ActivityFeed.shared.stop()
         panel.hide()
         detail.close(animated: true)
         link?.invalidate()

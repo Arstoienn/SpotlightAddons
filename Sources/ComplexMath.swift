@@ -143,20 +143,49 @@ struct ComplexValue {
         return "\(r) \(i.hasPrefix("−") ? "−" : "+") \(imaginary)"
     }
 
+    // Its exact value (Surd.swift), where it has one short enough to be an answer.
+    var surd: Surd? {
+        guard Options.exact, ExactWorking.applies(expr), let s = Surd(expr), s.isPresentable else { return nil }
+        return (s.value - value).modulus <= 1e-9 * max(1, value.modulus) ? s : nil
+    }
+    // −0.353553 + 0.612372i.
+    private var decimals: String {
+        let i = (abs(value.im) == 1 ? "" : decimal(abs(value.im))) + "i"
+        if value.im == 0 { return decimal(value.re) }
+        return value.re == 0 ? (value.im < 0 ? "−" : "") + i : "\(decimal(value.re)) \(value.im < 0 ? "−" : "+") \(i)"
+    }
+    // Only fractions in it: written as it always was, −1/5 + 2i/5.
+    private var isRational: Bool { surd?.terms.keys.allSatisfy { $0.root == 1 && $0.symbols.isEmpty } ?? true }
+
+    // |z| = √2/2, arg = 2π/3, or in decimals where they are not so simple.
+    private var polar: String {
+        let m = surd?.modulus.flatMap { $0.isPresentable ? "|z| = " + typeset($0.expression, "").plain : nil } ?? "|z| = \(decimal(value.modulus))"
+        let a = surd?.argument.map { "arg z = " + typeset($0.expression, "").plain } ?? "arg z = \(decimal(value.argument)) rad"
+        return m + ", " + a
+    }
+
     var solution: Solution {
         let z = value
-        if z.im == 0 { return Solution(exact: "= " + text, approx: nil) }
-        let polar = "|z| = \(decimal(z.modulus)), arg = \(decimal(z.argument)) rad"
-        return Solution(exact: "= " + text, approx: polar)
+        if let surd, !isRational { return Solution(exact: "= " + typeset(surd.expression, "").plain, approx: z.im == 0 ? "≈ " + decimals : polar) }
+        // Cut short, it is not equal to it: ≈ 62.7697i.
+        let cut = text.contains(".") && !(shownWhole(z.re) && shownWhole(z.im))
+        if z.im == 0 { return Solution(exact: (cut ? "≈ " : "= ") + text, approx: nil) }
+        return Solution(exact: (cut ? "≈ " : "= ") + text, approx: polar)
     }
 
     var details: Details {
         var d = Details(name: "", equation: typeset(expr, ""), steps: [], solutions: [t("= " + text)], note: nil, f: { _ in .nan }, roots: [])
-        d.steps.append(Step(label: "Evaluating with i² = −1", math: t("= " + text)))
+        if let surd, let (steps, _) = ExactWorking.steps(expr) {
+            d.steps = steps
+            let line = typeset(surd.expression, "")
+            d.solutions = [row(t("= "), line)] + (isRational ? [] : [t("≈ " + decimals)])
+        } else {
+            d.steps.append(Step(label: "Evaluating with i² = −1", math: t("= " + text)))
+        }
         if value.im != 0 {
-            d.steps.append(Step(label: "Writing in polar form", math: t("|z| = \(decimal(value.modulus)), arg z = \(decimal(value.argument)) rad"),
+            d.steps.append(Step(label: "Finding the modulus and the argument", math: t(polar),
                                 note: "The modulus is the distance from the origin, and the argument the angle from the positive real axis."))
-            d.solutions.append(t("|z| = \(decimal(value.modulus)), arg = \(decimal(value.argument)) rad"))
+            d.solutions.append(t(polar))
         }
         return d
     }

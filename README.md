@@ -34,6 +34,8 @@ Opening Spotlight Add-ons itself, from Spotlight or Finder, opens the preference
 - **Astronomy**, typed after `@`: `@ escape_velocity(earth)`, `@ orbital_period(1 AU, sun)`, `@ wien_peak(5778 K)`,
   with a list of functions, bodies and units completing what is typed (see [Astronomy mode](#astronomy-mode)).
 - **LaTeX** is read for all of it, as it is usually copied.
+- An **expression by itself**, `2x` or `2x+3`, is read back with its products written out, 2 · x, what it still wants, a few
+  values tried and its graph. `5g`, `4k` and `f/2`, which are names of things, are not.
 - What is no mathematics is left alone: `r2d2`, `wi-fi 6`, `5 ft 10`, `$100`, `2026-10-06`, `007`.
 
 The next section is every syntax there is, each with its LaTeX where it has one.
@@ -91,6 +93,16 @@ Everything is typed into Spotlight's search field. Each row gives what is typed,
 | Complex roots | `x^2+x+1=0` gives x = (−1 ± √3 i)/2 | |
 | Tidying | `2x+3x`, `xb+xc`, `(m^4q^4z^-1)(mq^5z^3)`, `x^12/x^3`; coefficients exact, `35x^4/2048`, and a function of the letters as one thing, `2sin(x)+3sin(x)`; a sum to a power, or sums multiplied, is multiplied out: `(a+b)^2`, `(x+1)(x-1)`, `(a+b)^10` | |
 | Trigonometric identities | `sin(x)^2+cos(x)^2` is 1, `sin(x)/cos(x)` is tan(x), `2sin(x)cos(x)` is sin(2x), `1-2sin(x)^2` is cos(2x), `1+tan(x)^2` is sec(x)² | `\sin^2 x + \cos^2 x`, `\frac{\sin x}{\cos x}` |
+
+Answers are exact wherever they can be: `sqrt(12)+sqrt(27)` is 5√3, `root(24,3)` is 2∛3, `sin(75°)` is (√6 + √2)/4, and
+roots, sines, logarithms, π, e and i are carried through a whole expression, denominators rationalised, with the decimal
+beneath. Equations are worked by methods that hold for a whole kind of them rather than for one: undone from the outside in
+where the unknown is in one place; a substitution where the same thing is wherever it is (`e^(2x)-5e^x+6=0`,
+`2sin(x)^2-sin(x)-1=0`); logarithms combined or brought to one base; roots squared and moduli split, what does not satisfy the
+equation being rejected; `a sin x + b cos x = c` as a single sine; the factor theorem; and inequalities of fractions by the signs
+between their zeros. Integrals go by the rules (parts, substitution, partial fractions, powers of sines), to infinity
+as well, `integrate(x*e^(-x), 0, inf)`. Every step is checked numerically against the question as it is made, every root is put
+back, and every antiderivative is differentiated.
 
 ### Statistics
 
@@ -152,11 +164,12 @@ A colour by itself, as CSS writes it or by its CSS name: `red`, `#FF5733`, `#f53
 `xyY(0.17, 0.75, 0.4)`. The card shows it beside the answer, which is the colour written another way, or the way asked
 for: `#FF5733 to hsl`, `tomato in cmyk`, `#FF5733 to oklch`, `#FF5733 to xyy`, `#FF00FF to name`. A colour beyond sRGB
 is said to be so, and in which gamut it lies; its hex is the nearest sRGB can show. The working converts it into each
-way step by step, gives its CIE xyY, the nearest named colour and its contrast with white and black.
+way step by step, gives its CIE xyY, the nearest named colour and its contrast with white and black. The `#` may be left
+out where what is typed can be nothing else: `FF5733` is a colour, `100000 + 200000` a sum.
 
 | Typed | Gives |
 | --- | --- |
-| `red + blue`, `#FF0000 + #0000FF` | light added in linear light, as light adds: `#FF00FF` |
+| `red + blue`, `#FF0000 + #0000FF`, `FF0000 + 0000FF` | light added in linear light, as light adds: `#FF00FF` |
 | `white - red` | light taken away in linear light, no less than 0: `#00FFFF` |
 | `red * 2`, `red / 2`, `(red + blue) / 2` | the light scaled in linear light, brighter or dimmer: `(red + blue) / 2` is `#BC00BC`, half the light, not `#800080` |
 | `red * blue` | the channels multiplied, as light through two filters |
@@ -167,7 +180,7 @@ way step by step, gives its CIE xyY, the nearest named colour and its contrast w
 | `contrast(#FFFFFF, #767676)` | the WCAG 2 ratio, 4.54 : 1, and the levels it meets |
 
 Below the working is the CIE 1931 chromaticity diagram, in place of a graph: each colour where it truly lies, beyond the
-screen's gamut or not, labelled A, B and Result, with dashed lines from the colours added or multiplied to what they make,
+screen's gamut or not, labelled A, B and Result, with lines from the colours added or multiplied to what they make,
 and the path a mixture or gradient goes along. The triangles of sRGB (solid), Display P3 (dashed) and Rec. 2020
 (dotted) show what each kind of screen can show; a colour beyond sRGB has a dashed ring. A colour typed can be dragged
 about the diagram, keeping its luminance, sliding along the edge of the horseshoe where the pointer goes beyond it, and
@@ -175,6 +188,10 @@ what it makes moves with it; the result of a mixture can be dragged along its pa
 glides them back. Clicking a colour gives its x, y and Y exactly. As the graph does, the diagram zooms with a pinch
 or + and −, while the wheel and two-finger scrolling scroll the panel; it moves about when dragged elsewhere, and goes back
 to the whole with a double-click.
+
+The flat diagram says which colour and not how light: red and dark red are one point on it. The cube under it stands it up:
+the diagram tips over onto the ground, and luminance, Y, is the height above it, with each colour over its place and
+everything the screen can show as a solid of glass. Drag to turn it, pinch to zoom; the square lays it flat again.
 
 ### Units and bases
 
@@ -342,7 +359,36 @@ hand; nonlinear ones (`x^2+y^2=25, x+y=7`) numerically, with simple values writt
 
 ### Digests, paths, commands, the answer before
 
-- `SHA256("hello")`, `SHA1`, `SHA384`, `SHA512`, `MD5`, in capitals or not, give the digest of the text in
+- `base64(hello)` and `hello to base64` write text in base 64; `unbase64(aGVsbG8=)` and `base64 decode aGVsbG8=` read it back.
+- `unix 1735530000` and `1735530000 to date` give the date and time, here and in UTC, in seconds, milliseconds or microseconds as the
+  figures say; `unix time` gives the present one, and `2026-12-30 14:00 to unix` that of a date.
+- `U+1F600` and `unicode é` give a character, its name, and how it is written in UTF-8, UTF-16 and HTML.
+- `ip` gives this Mac’s addresses, IPv4 and IPv6, and which connection it is using; nothing is sent for the card. `public ip` gives
+  the one others see, which only they can know: it is asked of Cloudflare’s 1.1.1.1, once over IPv4 and once over IPv6, when
+  that is typed, or when the panel of either is opened. The panel has it on a map, dragged and pinched as a graph is. The place is
+  approximate: the country Cloudflare takes the address to be of, and in it the responding data centre. Apple’s Maps draws
+  the map and finds the data centre by its code; it is not told the address by the app.
+- `japan`, `日本`, `uk` or `country jpn` gives a country or territory: where it is, on the same map and to its whole extent, its
+  name there, the time now, its currency and its code. `country gui` lists what fits, and Tab completes it. All but the map is
+  from macOS itself; Apple’s Maps is asked where the country is when the panel is opened.
+- `top` shows what this Mac is busy with, counted anew each second and added up by app; `top memory` puts what uses the most
+  memory first. It is macOS’s own `top` that counts, from when the card comes up until it goes. `> top` shows the same where
+  lines for Terminal are turned on, and Return types it there as ever.
+- `brew ffmpeg` says what a [Homebrew](https://brew.sh) package is and gives the command for it: to install it, to bring it up to
+  date, or, on a Mac without Homebrew, to install that first; where another package already provides the command, it says
+  which. In the panel are what it is, its form, and the options people do use, with a line on each and a switch as a logic
+  circuit's input has: what is on is written into the command along the panel's foot, with what it is given, and a click there
+  copies it. Of `git` and the like, whose uses are commands of their own, one is chosen. Names are offered as they are typed, by what an app is called too (`brew vs code`),
+  and a package is found by a program it has (`brew rg` is ripgrep). Tab takes one; Return goes on searching in Spotlight,
+  until one is chosen with the arrows. Everything about a package is read from the list Homebrew keeps on this Mac, and Homebrew is not run. Nothing in the app is written of any program. Which options matter is from
+  [tldr-pages](https://tldr.sh) (CC BY 4.0); what they do from the completions the package brings, [fish](https://fishshell.com)'s and zsh's, and its manual.
+  An installed program of which none of these says anything is asked itself, with `--help`: it is run shut in, unable to
+  write a file or reach the network, and ended after two seconds. For one not installed there is at least the command
+  Homebrew tests it with. What is had from GitHub tells it the program’s name, and is kept; how often packages are installed,
+  which orders the names, is had whole from formulae.brew.sh once a week. A command is copied, or typed in Terminal where
+  commands are turned on, and never run.
+- `SHA256("hello")`, `SHA1`, `SHA384`, `SHA512`, `MD5`, in capitals or not, give the digest of the text (its start on the
+  card, all of it in the panel and copied, with its fingerprint and drunken bishop as ssh-keygen prints them in a terminal, to be held against one) in
   hexadecimal; `sha256("hello", decimal)` and `sha256("hello", binary)` give it as a whole number, which,
   unlike the hexadecimal, can go into a sum.
 - An absolute path that exists, `/Users/me/Code/app.jar`, brings up a card with the name and where it is.
@@ -418,10 +464,11 @@ The top of the panel is the card itself, so opening it moves nothing. Below it:
   it was read, so `(20/3)` copies as `\left(\frac{20}{3}\right)`: brackets round a fraction or a sum are drawn tall, and copied with `\left` and `\right`.
 - **Copying the answer**: the button at the end of the card copies the answer as a number,
   2.5 for `10/4` and for `4x=10`. So does Return, while the pointer rests on the card or the
-  panel; at any other time Return is Spotlight's.
+  panel, and on a line of the working it copies that line; at any other time Return is Spotlight's.
 - **Solutions**: exact and decimal, each copied by a click, as the working is.
 - **Graph**: each side of an equation, or each equation of a system, as its own line, crossing at
-  the solutions; a curve with its intercepts, turning points and centre marked. Lines too close together to be told apart fade into the region they cover. Drag to move, pinch or use + and − to zoom, double-click to reset; scrolling scrolls the panel.
+  the solutions; a curve with its intercepts, turning points and centre marked, and its asymptotes, vertical, horizontal and
+  oblique, as fine dashed lines, found in the working by dividing it out: `y=(x^2+1)/x` nears y = x. Where there are several, each has a dash of its own and its name written beside it. Lines too close together to be told apart fade into the region they cover. Drag to move, pinch or use + and − to zoom, double-click to reset; scrolling scrolls the panel.
 
 The card takes the look of the Spotlight it is over. Over the usual one it is the same frosted glass, light or dark with
 the Mac; over the pill macOS 27 has with the new Siri on, it is obsidian as that is, black at the top, clearing downwards
@@ -442,10 +489,20 @@ The card and its panel keep to these throughout, so that every kind of answer re
   the page shown, are grey.
 - **Pages or one page**: a working whose parts are different kinds of thing (a result, a picture, the method, the source)
   has pages, as Astronomy's does; one that reads as a single argument from the top (an equation) is one page.
-- **Graphs and drawings** sit in the same grey rounded card, in the label colour; colour appears only where it carries
-  meaning (a colour's place on the chromaticity diagram, a star's temperature, a wavelength). Every one zooms the same
-  way, with the same buttons at its top right and the same line under it: drag to move, pinch or + and − to zoom,
-  double-click to go back.
+- **Graphs and drawings** sit in the same grey rounded card; colour appears only where it carries meaning (a colour's
+  place on the chromaticity diagram, a star's temperature, a wavelength), and a line's name is written beside it, not in a key. Every one zooms the same way, with the
+  same buttons under it at the right, where they cover nothing: drag to move, pinch or + and − to zoom, double-click to go
+  back.
+- **Nothing is drawn again that has not changed**: the light on the glass, its shadow and each line of mathematics are drawn
+  once and kept, and not at every step of the panel's opening, closing and scrolling.
+- **The answer is never the smallest thing on the card**: one too long for its line is said more shortly, or goes on two.
+- **Every line begins at the same place**, the typeset ones and the plain; what is under the answer adds to it and does not
+  repeat it.
+- **Movement** never overshoots and can be turned round: the pointer brought back while the panel closes opens it again from
+  where it is. A press shows as the button goes down. A graph let go of while still being dragged carries on and slows to
+  a stop, and gives way at once when it is taken hold of.
+- **The Mac's accessibility settings are kept to**: with motion reduced the panel fades in and out at its full size, with
+  transparency reduced its background is solid, and with contrast increased it has a clear edge.
 
 The card follows Spotlight when it is dragged, and goes when Spotlight closes. Nothing takes the
 keyboard, so typing carries on going to Spotlight.
@@ -493,9 +550,10 @@ list; every other key, and these at any other time, reach Spotlight untouched.
 ./build.sh   # builds, signs, installs into /Applications and restarts it
 ./test.sh    # the solver's tests
 ./test.sh --booklets   # every question in Tests/booklets.json, from the IB formula and data booklets
+./test.sh --fuzz   # questions made up at random, of 65 kinds, answers and working checked by SymPy; --seed, --count, --only
 ```
 
-Requires macOS 26 (it uses Liquid Glass and Swift Charts), Swift 6 and Xcode's command-line tools.
+Requires macOS 26 (it uses Liquid Glass), Swift 6 and Xcode's command-line tools.
 It is signed with your Apple Development identity when there is one, so the Accessibility
 permission survives a rebuild.
 
