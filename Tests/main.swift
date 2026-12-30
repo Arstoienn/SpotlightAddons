@@ -59,9 +59,9 @@ expect("x+1=x", "No solution")
 
 // Higher degree and irrational coefficients, numerically
 expect("x^3-6x^2+11x-6=0", "x = 1, 2, 3")
-expect("x^3=2", "x = ∛2", "≈ 1.25992")
+expect("x^3=2", "x = ∛2", "≈ 1.25992, and two complex roots")
 expect("x^2=pi", "x = ±√π", "≈ ±1.77245")
-expect("x^4=16", "x = ±2")
+expect("x^4=16", "x = ±2", "Complex roots: ±2i")
 
 // Not polynomials
 expect("2^x=8", "x = 3")
@@ -743,7 +743,7 @@ expectDetails("(x+1)(x-1)=3", "(x + 1)(x − 1) = 3", [("Expanding brackets and 
                ("Solving each linear factor", "x = −2 or x = 2")])
 expectDetails("x^3-6x^2+11x-6=0", "x³ − 6x² + 11x − 6 = 0", [("Applying the factor theorem", "1³ − 6(1)² + 11(1) − 6 = 0"), ("Dividing by (x − 1)", "(x − 1)(x² − 5x + 6) = 0"),
                ("Factorising the quadratic", "(x − 1)(x − 2)(x − 3) = 0"), ("Equating each factor to zero", "x = 1  or  x = 2  or  x = 3")], ["x = 1", "x = 2", "x = 3"])
-expectDetails("x^3=2", "x³ = 2", [("Taking the cube root of both sides", "x = ∛2")], ["x = ∛2 ≈ 1.25992"])
+expectDetails("x^3=2", "x³ = 2", [("Taking the cube root of both sides", "x = ∛2"), ("Applying de Moivre's theorem", "x = ∛2 (cos(2πk/3) + i sin(2πk/3)),   k = 0, 1, 2")], ["x = ∛2 ≈ 1.25992", "x ≈ −0.629961 ± 1.09112i"])
 expectDetails("sin(n rad)=1", "sin(n) = 1", [("Stating the general solution", "n = π/2 + 2kπ, k ∈ ℤ")], ["n = π/2 ≈ 1.571 (90°)"],
               note: "These are the solutions for 0 ≤ n ≤ 2π; further solutions lie outside this interval.")
 expectDetails("sin(x rad)=0.5", "sin(x) = 0.5", [("Stating the general solution", "x = π/6 + 2kπ or x = 5π/6 + 2kπ, k ∈ ℤ")],

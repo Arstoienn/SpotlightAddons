@@ -127,7 +127,7 @@ struct Domain {
     }
 
     var details: Details? {
-        guard var d = Solver.details(equation) else { return nil }
+        guard var d = Solver.details(equation, real: true) else { return nil }
         let shown = Array(roots.prefix(12))
         d.solutions = roots.isEmpty ? [t("No solution")] : shown.map { x in unit.map { angleLine(name, x, $0) } ?? solutionLine(name, x) }
         d.note = "These are the solutions for \(rangeText)\(roots.count > shown.count ? "; the first \(shown.count) are shown" : "")."

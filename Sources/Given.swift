@@ -77,7 +77,7 @@ struct Given {
             tidied = (rewritten, letters.filter { Constants.all[$0] != nil })
         }
         let left = tidied.flatMap { Simplification.parse($0.text, always: true, constants: Set($0.constants)) }
-        let solved = left == nil ? Solver.solve(rewritten) : nil
+        let solved = left == nil ? Solver.solve(rewritten, real: true) : nil
         // A formula whose subject stands alone, with too few values for it to be a number: that
         // formula with the values written in and its other side tidied, as it is written on paper.
         // y = mx + c, m = 2, c = 21 is y = 2x + 21, the line, and not too little information.
@@ -99,7 +99,7 @@ struct Given {
                          formula: tidiedSide.plain)
         }
         guard let solution = left?.solution ?? solved else { return nil }
-        var d = left?.details ?? Solver.details(rewritten)
+        var d = left?.details ?? Solver.details(rewritten, real: true)
         // Several equations are each written out, with commas between.
         func lines(_ text: String) -> Math {
             let parts = LinearSystem.parts(text)
@@ -179,7 +179,7 @@ struct Given {
             for (k, equation) in equations.enumerated() where !done[k] {
                 guard let rewritten = write(known, marked, into: equation),
                       let eq = try? Parser.parse(rewritten), !known.contains(where: { $0.name == eq.unknown }),
-                      let solution = Solver.solve(rewritten), Solver.values(rewritten).count == 1, let value = Solver.values(rewritten).first
+                      let solution = Solver.solve(rewritten, real: true), Solver.values(rewritten).count == 1, let value = Solver.values(rewritten).first
                 else { continue }
                 let letters = Set(((try? Parser.tokenize(equation)) ?? []).compactMap { if case .letter(let s) = $0 { s } else { nil } })
                 let used = known.filter { letters.contains($0.name) }
@@ -223,9 +223,11 @@ struct Given {
     static func write(_ assignments: [(name: String, value: Double)], _ marked: [String: String], into equation: String) -> String? {
         // 30° and π/6 go in as they were typed, so that a sine finds its unit in them.
         func written(_ a: (name: String, value: Double)) -> String { "(\(marked[a.name] ?? String(format: "%.15g", a.value)))" }
+        // sin 2x is sine of all of 2x, and is not to become sin 2(3), which is 3 sin 2.
+        let equation = Parser.enclosed(equation, except: Set(assignments.map(\.name)))
         // Replace whole declared names before splitting implicit products: N_A is not N
         // followed by a suffix, and omega_i is the same symbol as ω_i.
-        var equation = equation
+        var named = equation
         for a in assignments.sorted(by: { $0.name.count > $1.name.count }) where a.name.count > 1 {
             var aliases = [a.name]
             let pieces = a.name.split(separator: "_", maxSplits: 1).map(String.init)
@@ -238,7 +240,7 @@ struct Given {
             for alias in aliases {
                 let pattern = "(?<![\\p{L}\\p{N}_])" + NSRegularExpression.escapedPattern(for: alias) + "(?![\\p{L}\\p{N}_])"
                 guard let regex = try? NSRegularExpression(pattern: pattern) else { continue }
-                equation = regex.stringByReplacingMatches(in: equation, range: NSRange(equation.startIndex..., in: equation), withTemplate: written(a))
+                named = regex.stringByReplacingMatches(in: named, range: NSRange(named.startIndex..., in: named), withTemplate: written(a))
             }
         }
         var out = ""
@@ -262,7 +264,7 @@ struct Given {
             out += rebuilt
             return true
         }
-        var chars = Array(equation)
+        var chars = Array(named)
         var i = 0
         while i < chars.count {
             let c = chars[i]

@@ -45,7 +45,9 @@ struct Sequence {
                 wanted = bare == "r"
                 continue
             }
-            let sides = part.split(separator: "=", omittingEmptySubsequences: false).map { $0.trimmingCharacters(in: .whitespaces) }
+            var sides = part.split(separator: "=", omittingEmptySubsequences: false).map { $0.trimmingCharacters(in: .whitespaces) }
+            // A term or a sum by itself, u_10 or S_10, asks for it as u_10 = ? does.
+            if sides.count == 1, sides[0].range(of: "^(?:[A-Za-z]_\\{?[0-9]+\\}?|S_?(?:inf|infty|∞))$", options: .regularExpression) != nil { sides.append("?") }
             guard sides.count == 2 else { return nil }
             var (left, right) = (sides[0], sides[1])
             if let m = left.range(of: "^([A-Za-z])[+\\-−]?([0-9]+)$", options: .regularExpression), lettered.contains(String(left.first!)) {

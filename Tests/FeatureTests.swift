@@ -12,6 +12,104 @@ func featureTests() {
         workingCheck(name != kind, "\(typed) was taken as: \(kind)")
     }
 
+    // Numbers in binary with four figures each are six characters of hexadecimal, and no colours.
+    card("0b1010 + 0b0110", "= 16")
+    card("0b101010 - 0b0011", "= 39")
+    card("FF0000 + 0000FF", "#FF00FF")
+    none("0b1010", "Working with a colour")
+
+    // A function by its name is no product of f and x.
+    card("f(x)=2x+1, x=3", "f(3) = 7")
+    card("f(x)=2x+1, f(3)", "f(3) = 7")
+    card("f(3)=?, f(x)=x^2", "f(3) = 9")
+    card("f(x)=x^2, x=-3", "f(−3) = 9")
+    card("f(x)=ax+b, a=2, b=1, x=3", "f(3) = 7")
+    card("f(x)=1/x, f(0)", "f(0) is undefined")
+    workingCheck(Solver.values("f(x)=sin(x), f(30°)").first.map { abs($0 - 0.5) < 1e-12 } == true, "f(30°) is not a half")
+    card("f(x)=2x+1, g(x)=x^2, f(g(2))", "f(g(2)) = 9")
+    card("f(x)=x-9, f(2)*f(3)", "f(2)·f(3) = 42")
+    card("f(x)=2x+1, g(x)=x^2, f(3)-g(2)", "f(3) − g(2) = 3")
+    card("f(x)=x^2, f(1), f(2)", "f(1) = 1, f(2) = 4")
+    card("f(x)=5, f(2)", "f(2) = 5")
+    card("f(x)=2x+1, f(x)=7", "x = 3")
+    card("f(x)=x^2, g(x)=2x+3, f(x)=g(x)", "x = −1, 3")
+    workingCheck(Solver.copy("f(x)=2x+1, f(3)") == "7" && Solver.values("f(x)=2x+1, x=3") == [7], "f(3) was not copied as 7")
+    for typed in ["F=ma, m=2, a=3", "y=mx+c, m=2, c=1", "f(x)=x^2, -1<x<2", "f(x)=x^2"] { none(typed, "Evaluating a function") }
+
+    // Quantities multiplied and divided.
+    card("10 m / 2 s", "= 5 m/s")
+    card("5 J / 2 s", "= 2.5 W", "= 2.5 J/s")
+    card("5 kg * 9.8 m/s^2", "= 49 N", "= 49 kg m/s²")
+    card("5 N * 3 m", "= 15 N m", "= 15 J where it is work done")
+    card("6 V / 2 A", "= 3 Ω")
+    card("60 km/h * 30 min", "= 30 km")
+    card("100km / 2h", "= 50 km/h", "≈ 13.8889 m/s")
+    card("100 km / 2 h to m/s", "≈ 13.8889 m/s", "= 50 km/h")
+    card("50 g / 20 cm3", "= 2.5 g/cm³", "= 2500 kg/m³")
+    card("2 kW * 3 h", "= 6 kW h", "≈ 2.16×10⁷ J")
+    card("10 m / 2 m", "= 5")
+    card("5 m x 3 m", "= 15 m²")
+    workingCheck(Solver.copy("10 m / 2 s") == "5", "10 m / 2 s copied \(Solver.copy("10 m / 2 s") ?? "nothing")")
+    for typed in ["3mg*2", "10m/2s", "3 x / 2 y", "2a*3b", "6 x * 2", "5 m / 0 s"] { none(typed, "Converting units") }
+
+    // Times as they are said.
+    card("1h 20m + 45m", "= 2 h 5 min", "= 125 min")
+    card("2h30m + 1h45m", "= 4 h 15 min", "= 255 min")
+    card("2m 30s + 45s", "= 3 min 15 s", "= 195 s")
+    card("2h 30m", "= 150 min")
+    card("1h20m to s", "= 4800 s")
+    workingCheck(Solver.copy("1h 20m + 45m") == "2 h 5 min", "1h 20m + 45m copied something else")
+    none("2h + 3m", "Converting units"); none("5m + 3s", "Converting units")
+
+    // A term or a sum by itself asks for it.
+    card("u_1=3, d=4, u_10", "u_10 = 39")
+    card("u_1=3, d=4, S_10", "S_10 = 210")
+    card("u_1=3, r=0.5, S_inf", "S_∞ = 6")
+    card("u_1=3, r=2, S_5", "S_5 = 93")
+
+    // The roots of a polynomial that are not real, beside those that are.
+    card("z^3=8", "z = 2", "Complex roots: −1 ± √3 i")
+    card("x^3=1", "x = 1", "Complex roots: (−1 ± √3 i)/2")
+    card("z^3=-27", "z = −3", "Complex roots: (3 ± 3√3 i)/2")
+    card("z^4=-4", "z = 1 ± i, −1 ± i", "No real solutions; the roots are complex")
+    card("x^3-3x^2+4x-2=0", "x = 1", "Complex roots: 1 ± i")
+    card("x^3-6x^2+11x-6=0", "x = 1, 2, 3")
+    card("(x-1)^2(x^2+1)=0", "x = 1", "Complex roots: ±i")
+    card("√3 i", "= √3 i")   // as the app writes it: the space ends the root
+    card("1+√3 i", "= 1 + √3 i")
+    card("√16 x, x=2", "= 8")
+    for (typed, value) in [("√2/2", 0.5.squareRoot()), ("√16/4", 1), ("√9*4", 12), ("√3/2+1/2", 3.0.squareRoot() / 2 + 0.5), ("2√2/4", 0.5.squareRoot()), ("√(8/2)", 2), ("√x/2, x=16", 2), ("√4x, x=4", 4), ("√2.25·2", 3)] {
+        workingCheck(Solver.values(typed).first.map { abs($0 - value) < 1e-9 } == true, "\(typed) is \(Solver.values(typed)), not \(value)")
+    }
+    // A function without brackets, and a value for what is in it: sin 2x at 3 is sin 6, and not 3 sin 2.
+    let third = Double.pi / 3
+    for (typed, value) in [("sin 2x, x=3", sin(6.0)), ("cos 2x, x=30°", 0.5), ("ln 2x, x=3", log(6.0)), ("sqrt 4x, x=4", 4), ("√4x^2, x=3", 6), ("sin x^2, x=3", sin(9.0)), ("sin^2 x, x=3", pow(sin(3.0), 2)),
+                           ("2sin x cos x, x=1", sin(2.0)), ("sin 2x + 1, x=3", sin(6.0) + 1), ("sin x/2, x=3", sin(3.0) / 2), ("sin 2ab, a=1, b=2", sin(4.0)), ("sin(2x), x=3", sin(6.0)), ("3sin -2x, x=3", -3 * sin(6.0)),
+                           ("F=mgcos(theta), m=2, theta=60°", 9.8), ("cos 2θ, θ=π/3", cos(2 * third)), ("sin 2x cos 3x, x=1", sin(2.0) * cos(3.0)), ("e^2x, x=1", exp(2.0)), ("sin v_0t, v_0=2, t=3", sin(6.0))] {
+        let got = Solver.values(typed).first
+        workingCheck(got.map { abs($0 - value) < 1e-9 } == true, "\(typed) is \(got.map { "\($0)" } ?? "nothing"), not \(value)")
+    }
+    card("f(x)=sin 2x, f(3)", "f(3) ≈ −0.279415")
+    workingCheck(Solver.values("z^3=8") == [2] && Solver.copy("z^3=8") == "2", "a complex root was copied, or became ans")
+    // Of a length, a coordinate or a range they are no answers.
+    for typed in ["V=s^3, V=8", "y=x^3-8", "x^3=8, x>0"] {
+        let said = [Solver.solve(typed)?.exact, Solver.solve(typed)?.approx].compactMap { $0 } + (Solver.details(typed)?.steps ?? []).map { $0.label + ($0.math?.plain ?? "") }
+        workingCheck(!said.contains { $0.contains(" i") && $0.contains("±") || $0.contains("omplex") || $0.contains("Moivre") }, "\(typed) was given complex roots")
+    }
+    // Every one of them put back: zⁿ = k for each power and number, by the roots' own size and angle.
+    for n in 3...8 { for k in [1, 2, 8, 16, 27, -1, -4, -8] {
+        guard let d = Solver.details("z^\(n)=\(k)") else { workingCheck(false, "z^\(n)=\(k) has no answer"); continue }
+        let pairs = d.solutions.map(\.plain).filter { $0.contains("±") }
+        workingCheck(d.roots.count + 2 * pairs.count == n, "z^\(n)=\(k) has \(d.roots.count) real roots and \(pairs.count) pairs")
+        for p in pairs { for s in ["+", "-"] {
+            let one = p.drop { $0 != "=" && $0 != "≈" }.dropFirst().trimmingCharacters(in: .whitespaces)
+            let typed = (one.hasPrefix("±") ? "0" + one : one).replacingOccurrences(of: "±", with: s).replacingOccurrences(of: "−", with: "-")
+            guard let z = ComplexValue.parse(typed)?.value else { workingCheck(false, "\(typed), a root of z^\(n)=\(k), cannot be read"); continue }
+            let back = (0..<n).reduce(Complex(1)) { a, _ in a * z }
+            workingCheck((back - Complex(Double(k))).modulus < 1e-4 * Double(abs(k)), "\(typed) is no root of z^\(n)=\(k)")
+        } }
+    } }
+
     // An expression with nothing asked of it is read back, with what is wanted.
     card("2x", "2 · x", "A value is required for x.")
     card("2x+3", "2 · x + 3", "A value is required for x.")

@@ -49,6 +49,15 @@ struct Unfinished {
         return Unfinished(header: typeset(read, ""), spelled: spelled(read, alone: true), letters: letters, expr: one, square: asked || letters.count > 1 ? CompletedSquare(read, header: typeset(read, ""), letters: letters) : nil)
     }
 
+    // An expression as it is written on paper, its letters standing for themselves.
+    static func typesetting(_ text: String) -> Math? {
+        guard let tokens = try? Parser.tokenize(text) else { return nil }
+        let letters = tokens.compactMap { if case .letter(let s) = $0 { s } else { nil } }
+        var state = Parser.State(tokens: tokens, unknown: "", constants: [], bound: letters)
+        guard let read = try? state.expression(), state.at == tokens.count else { return nil }
+        return typeset(read, "")
+    }
+
     // Every product written with its sign: 2 · x + 3, 2 · (x + 1), and x · x for x² by itself.
     private static func spelled(_ e: Expr, alone: Bool = false) -> Math {
         func isSum(_ e: Expr) -> Bool { if case .op(let o, _, _) = e { o == "+" || o == "-" } else { false } }

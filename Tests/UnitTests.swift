@@ -41,10 +41,10 @@ func conditionedTests() {
     expect("2a+b, a+1=3", "a = 2", "Hence b + 4")
     // Values given are still values given, and two equations still a system.
     expect("v=u+at, u=2, a=3", "v = 3t + 2", "Taking u = 2, a = 3")
-    expect("330k^4=1320", "k = ±√2", "≈ ±1.41421")
-    expect("x^3=-8", "x = −2")
-    expect("x^4=-1", "No real solutions", "An even power of a real number is never negative.")
-    expect("x^4=16", "x = ±2")
+    expect("330k^4=1320", "k = ±√2", "≈ ±1.41421, and two complex roots")
+    expect("x^3=-8", "x = −2", "Complex roots: 1 ± √3 i")
+    expect("x^4=-1", "x = √2/2 ± √2 i/2, −√2/2 ± √2 i/2", "No real solutions; the roots are complex")
+    expect("x^4=16", "x = ±2", "Complex roots: ±2i")
     workingCheck(Solver.details("330k^4=1320")?.steps.map(\.label).contains("Taking the fourth root of both sides") == true, "a fourth power was not solved by its root")
 }
 

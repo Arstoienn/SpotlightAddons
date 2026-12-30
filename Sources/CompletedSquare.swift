@@ -132,7 +132,7 @@ struct CompletedSquare {
         var d = Details(name: parts[0].letter, equation: header, steps: steps, solutions: [row(t("= "), result)] + (endMath.map { [$0] } ?? []), note: nil, f: { _ in .nan }, roots: [])
         d.title = "Completed square"
         // Where it is nought, in the plane: the circle it is the equation of.
-        if Set(parts.map(\.letter)) == ["x", "y"], let zero = Solver.answer(typed + " = 0"), let of = zero.details,
+        if Set(parts.map(\.letter)) == ["x", "y"], let zero = Solver.answer(typed + " = 0", real: true), let of = zero.details,
            let kind = ["Circle", "Ellipse", "Hyperbola", "Parabola"].first(where: { zero.solution.exact.hasPrefix($0) }) {
             d.note = "Set equal to 0, this is \("AEIOU".contains(kind.first!) ? "an" : "a") " + kind.lowercased() + zero.solution.exact.dropFirst(kind.count) + "."
             d.graph = of.graph

@@ -22,7 +22,7 @@ struct Conversion {
         if let form = NumberForms.parse(text) { return form }
         if let height = Units.parseFeet(text) { return height }
         if let units = Units.parse(text) { return units }
-        return Units.parseSum(text, target: nil)
+        return Units.parseSum(text, target: nil) ?? Quantity.parse(text)
     }
 }
 
@@ -126,7 +126,7 @@ enum Bases {
 // MARK: - Units
 
 enum Units {
-    enum Kind { case length, mass, volume, time, speed, area, data, energy, power, pressure, force, angle, frequency, temperature }
+    enum Kind { case length, mass, volume, time, speed, area, data, energy, power, pressure, force, angle, frequency, temperature, voltage, current, resistance }
 
     struct Unit { var kind: Kind; var factor: Double; var name: String }
 
@@ -253,6 +253,14 @@ enum Units {
         add(["MHz", "mhz"], .frequency, 1e6)
         add(["GHz", "ghz"], .frequency, 1e9)
         add(["rpm"], .frequency, 1.0 / 60)
+        // electricity, in volts, amperes and ohms
+        add(["V", "volt", "volts"], .voltage, 1)
+        add(["mV", "millivolt", "millivolts"], .voltage, 0.001)
+        add(["kV", "kilovolt", "kilovolts"], .voltage, 1000)
+        add(["A", "amp", "amps", "ampere", "amperes"], .current, 1)
+        add(["mA", "milliamp", "milliamps"], .current, 0.001)
+        add(["Ω", "ohm", "ohms"], .resistance, 1)
+        add(["kΩ", "kilohm", "kilohms"], .resistance, 1000)
         return t
     }()
 
@@ -265,9 +273,12 @@ enum Units {
                 "fahrenheit": fahrenheit, "k": kelvin, "kelvin": kelvin]
     }()
 
+    static func exactly(_ typed: String) -> Unit? { unit(typed) }
+
     // A sum or run of quantities of one kind, 5 km + 300 m and 5 ft 10 in, in the target unit or,
     // where there is none, in the smallest of those given.
-    static func parseSum(_ text: String, target: String?) -> Conversion? {
+    static func parseSum(_ typed: String, target: String?) -> Conversion? {
+        let text = clock(typed) ?? typed
         guard let regex = try? NSRegularExpression(pattern: "([+-]?)\\s*([0-9]+(?:\\.[0-9]+)?)\\s*([A-Za-z°µ][A-Za-z°µ0-9/²³]*)") else { return nil }
         let ns = text as NSString
         let matches = regex.matches(in: text, range: NSRange(location: 0, length: ns.length))
@@ -298,11 +309,20 @@ enum Units {
         var written = given[0]
         for (i, term) in terms.enumerated().dropFirst() { written += (term.amount < 0 ? " − " : " + ") + given[i] }
         var d = Details(name: "", equation: t(text.trimmingCharacters(in: .whitespaces)), steps: [], solutions: [t("= \(decimal(value)) \(chosen.name)")], note: nil, f: { _ in .nan }, roots: [])
+        // A time is said in hours and minutes, 2 h 5 min, unless that is only what was typed.
+        let said = target == nil && kind == .time ? clock(total * chosen.unit.factor, days: terms.contains { $0.unit.factor == 86400 }) : nil
         for term in terms {
             d.steps.append(Step(label: "Converting \(decimal(abs(term.amount))) \(term.name) to \(chosen.name)",
                                 math: t("\(term.amount < 0 ? "−" : "")\(decimal(abs(term.amount) * term.unit.factor / chosen.unit.factor)) \(chosen.name)")))
         }
         d.steps.append(Step(label: "Adding", math: t("= \(decimal(value)) \(chosen.name)")))
+        if let said, said.contains(where: \.isWhitespace), said != "\(decimal(value)) \(chosen.name)", said != given.joined(separator: " ") {
+            d.steps.append(Step(label: "Writing in larger units", math: t("= \(said)")))
+            d.solutions.insert(t("= \(said)"), at: 0)
+            var c = Conversion(value: value, text: "= \(said)", approx: "= \(decimal(value)) \(chosen.name)", details: d)
+            c.copy = said
+            return c
+        }
         return Conversion(value: value, text: "= \(decimal(value)) \(chosen.name)", approx: written, details: d)
     }
 
@@ -396,14 +416,14 @@ enum Units {
 
     // A unit's dimensions: the powers of length, mass, time, angle and data it is made of.
     struct Dimension: Equatable {
-        var l = 0, m = 0, t = 0, a = 0, d = 0
-        static func + (x: Dimension, y: Dimension) -> Dimension { Dimension(l: x.l + y.l, m: x.m + y.m, t: x.t + y.t, a: x.a + y.a, d: x.d + y.d) }
-        static func * (x: Dimension, k: Int) -> Dimension { Dimension(l: x.l * k, m: x.m * k, t: x.t * k, a: x.a * k, d: x.d * k) }
+        var l = 0, m = 0, t = 0, a = 0, d = 0, i = 0
+        static func + (x: Dimension, y: Dimension) -> Dimension { Dimension(l: x.l + y.l, m: x.m + y.m, t: x.t + y.t, a: x.a + y.a, d: x.d + y.d, i: x.i + y.i) }
+        static func * (x: Dimension, k: Int) -> Dimension { Dimension(l: x.l * k, m: x.m * k, t: x.t * k, a: x.a * k, d: x.d * k, i: x.i * k) }
         var isNone: Bool { self == Dimension() }
     }
 
     // Each kind's dimensions, and how many SI units its base is: a litre is a thousandth of a cubic metre.
-    private static func dimension(_ kind: Kind) -> (Dimension, Double)? {
+    static func dimension(_ kind: Kind) -> (Dimension, Double)? {
         switch kind {
         case .length: return (Dimension(l: 1), 1)
         case .mass: return (Dimension(m: 1), 1)
@@ -418,6 +438,9 @@ enum Units {
         case .frequency: return (Dimension(t: -1), 1)
         case .angle: return (Dimension(a: 1), 1)
         case .data: return (Dimension(d: 1), 1)
+        case .voltage: return (Dimension(l: 2, m: 1, t: -3, i: -1), 1)
+        case .current: return (Dimension(i: 1), 1)
+        case .resistance: return (Dimension(l: 2, m: 1, t: -3, i: -2), 1)
         case .temperature: return nil
         }
     }
@@ -488,9 +511,9 @@ enum Units {
         return results
     }
 
-    private static let chunkPattern = try! NSRegularExpression(pattern: "([A-Za-zµÅ°]+)\\^?(-?[0-9]+)?")
+    private static let chunkPattern = try! NSRegularExpression(pattern: "([A-Za-zµÅΩ°]+)\\^?(-?[0-9]+)?")
 
-    private static func raised(_ n: Int) -> String {
+    static func raised(_ n: Int) -> String {
         let signs: [Character: Character] = ["0": "⁰", "1": "¹", "2": "²", "3": "³", "4": "⁴", "5": "⁵", "6": "⁶", "7": "⁷", "8": "⁸", "9": "⁹", "-": "⁻"]
         return String(String(n).map { signs[$0] ?? $0 })
     }

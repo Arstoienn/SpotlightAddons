@@ -16,7 +16,7 @@ struct Conditioned {
         let parts = LinearSystem.parts(input).map { $0.trimmingCharacters(in: .whitespaces) }
         let equations = parts.filter { $0.contains("=") }, expressions = parts.filter { !$0.contains("=") && !$0.isEmpty }
         guard parts.count >= 2, equations.count == 1, !expressions.isEmpty, !equations[0].contains("?"),
-              let solved = Solver.details(equations[0]), !solved.roots.isEmpty, solved.roots.count <= 6,
+              let solved = Solver.details(equations[0], real: true), !solved.roots.isEmpty, solved.roots.count <= 6,
               solved.name.count == 1 || solved.name.count == 2 else { return nil }
         let unknown = solved.name
         // The letter must be in every expression, or the equation says nothing about them.

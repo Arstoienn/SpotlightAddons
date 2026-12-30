@@ -84,13 +84,14 @@ Everything is typed into Spotlight's search field. Each row gives what is typed,
 | Trigonometric | `sin(x)=0.5`, `2sin(3x+1)=1`, `sin(x deg)=0.5`; answered from 0 to 2π, in radians and in degrees | `\sin x=\frac12` |
 | In a range | `sin(x)=sqrt(3)/2, 0°<=x<360°`, `cos(x)=1/2, x in [0,2π)` (or `x∈[0,2π)`), `x^2=4, x>0`; degrees where the range is in them | `\sin x=\frac{\sqrt{3}}{2},\quad 0^\circ\le x<360^\circ`, `x\in[0,2\pi)` |
 | Systems | `x+y=3, x-y=1`; nonlinear ones too; with values given, `5.05=f*1.6, f=mgcos(25deg)*mu, m=1.3`, where g is 9.8 as there are more letters than equations | `\begin{cases} x+y=3 \\ x-y=1 \end{cases}` |
-| A sequence from some terms | nothing is said until it is asked: `u_1=12, u_5=29, d` gives the common difference, `…, r` the common ratio (`±√2`, `±(29/12)^(1/4)`), and `u_1=12, u_5=29, u_10=?` or `S_5=?` a term or a sum; `u_1=2, d=3, u_10=?`, `u_1=2, r=3, S_5=?`. A slip for the subscript, `u+1`, `u1`, is read as `u_1` beside `u_5`. The panel draws the terms | `u_{1}=12, u_{5}=29, d` |
+| A sequence from some terms | nothing is said until it is asked: `u_1=12, u_5=29, d` gives the common difference, `…, r` the common ratio (`±√2`, `±(29/12)^(1/4)`), and `u_1=12, u_5=29, u_10=?` or `S_5=?` a term or a sum; `u_1=2, d=3, u_10=?`, `u_1=2, r=3, S_5=?`. The `=?` may be left out: `u_1=3, d=4, S_10`. A slip for the subscript, `u+1`, `u1`, is read as `u_1` beside `u_5`. The panel draws the terms | `u_{1}=12, u_{5}=29, d` |
 | A formula with values given | `v=u+at, u=2, a=3, t=4`, `E=1/2*m*v^2, m=2, v=3`, `PV=nRT, P=2, V=3, n=1, R=8.314`; an expression is worked out, `mg*1.2+1/2mv^2, m=55, v=0.9`, and one with letters left is tidied, `x+y, x=2` being y + 2 and `n(n-1)(n-2)/3!*(-2x)^3, n=1/2` being −x³/2; an angle keeps its unit, `12=1.8+4vcos(theta), theta=30°` (or `30deg`, `pi/6`), and a bare `theta=30` is in radians unless degrees are chosen, the card saying which | |
 | Letters that stand together | one equation in several letters that are only ever multiplied together gives them together: `12=1.8+4vcos(theta)` gives v cos(θ) = 2.55, `0.5mv^2=100` gives mv² = 200 | |
 | A formula turned round | `1/(7b)=11x/y`, `F=ma, a=?`, `F=kq/r^2, r=?` | `\frac{1}{7b}=\frac{11x}{y}, x=?` |
 | Which letter | the unknown is the one letter; `!c` reads c the other way round; Greek names, `theta`, `omega`, …, and subscripts, `F_n`, are letters | `\theta`, `F_{n}` |
 | Inequalities | `x^2>4`, `x^2-4<=0`, `x^3-x>0`, `x^2 != 4`, `\|2x+1\|<3`, `exp(x)>1`; together, `1<x<5`, `x>1 && x<5`, `x<1 or x>5`, `x^2>4 && x<10` | `x^2 \ge 4`, `x \ne 2`, `\left\| x \right\| < 3` |
-| Complex roots | `x^2+x+1=0` gives x = (−1 ± √3 i)/2 | |
+| Complex roots | `x^2+x+1=0` gives x = (−1 ± √3 i)/2; `z^3=8` gives 2, and −1 ± √3 i beneath it, by de Moivre's theorem; so does a polynomial that comes down to a quadratic once its real roots are divided out, `x^3-3x^2+4x-2=0`. A formula with values given, and a range of x, have real roots only | |
+| A value of a function | `f(x)=2x+1, f(3)` or `f(x)=2x+1, x=3` is 7; with letters given, `f(x)=ax+b, a=2, b=1, x=3`; with another function, `f(x)=2x+1, g(x)=x^2, f(g(2))` or `f(3)-g(2)`; where it has a value, `f(x)=2x+1, f(x)=7`, or equals another, `f(x)=g(x)` | |
 | Tidying | `2x+3x`, `xb+xc`, `(m^4q^4z^-1)(mq^5z^3)`, `x^12/x^3`; coefficients exact, `35x^4/2048`, and a function of the letters as one thing, `2sin(x)+3sin(x)`; a sum to a power, or sums multiplied, is multiplied out: `(a+b)^2`, `(x+1)(x-1)`, `(a+b)^10` | |
 | Trigonometric identities | `sin(x)^2+cos(x)^2` is 1, `sin(x)/cos(x)` is tan(x), `2sin(x)cos(x)` is sin(2x), `1-2sin(x)^2` is cos(2x), `1+tan(x)^2` is sec(x)² | `\sin^2 x + \cos^2 x`, `\frac{\sin x}{\cos x}` |
 
@@ -199,7 +200,9 @@ everything the screen can show as a solid of glass. Drag to turn it, pinch to zo
 `1 atm to psi`: length, mass, volume, time, speed, area, data, energy, power, pressure, force, angle,
 frequency and temperature. `255 in hex` (FF), `3 in binary` (11), `255 to octal`, `255 in base 7`, `hex(255)`,
 `bin(10)`, `oct(64)`: the same number written in base 16, 2, 8 or another; the prefixes 0x, 0b, 0o are only
-added where the setting for them is on, and are always understood when typed (`0xFF + 1`). Sums of quantities, `5 km + 300 m`, `5 ft 10 in`, `1 h 30 min to s`. A height in feet and inches, `5'7` (in metres), `5'7" to cm`, `6'`. Other forms of a number,
+added where the setting for them is on, and are always understood when typed (`0xFF + 1`). Sums of quantities, `5 km + 300 m`, `5 ft 10 in`, `1 h 30 min to s`; times as they are said, `1h 20m + 45m` (2 h 5 min), where m beside hours is minutes.
+Quantities multiplied and divided, `10 m / 2 s` (5 m/s), `5 kg * 9.8 m/s^2` (49 N), `6 V / 2 A` (3 Ω), `60 km/h * 30 min` (30 km), `100 km / 2 h to m/s`: units of one kind are made the same, and
+the unit is named where it has a name. A space before the unit says that it is one: `10m/2s` is algebra, unless something in it can only be a unit, `100km/2h`. A height in feet and inches, `5'7` (in metres), `5'7" to cm`, `6'`. Other forms of a number,
 `0.75 to fraction`, `1/3 to decimal`, `12345 to scientific`, `0.25 to percent`, `2024 to roman`, `MCMXCIV to number`. In LaTeX, `5\,\mathrm{km} \text{ to } \mathrm{mi}`.
 
 ### Money

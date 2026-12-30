@@ -431,7 +431,7 @@ struct Relation {
             let found = Relation.zeros({ self.g($0, 0) }, in: restriction.window(-50...50)).filter(restriction.contains)
             return (found.isEmpty ? nil : row(t("\(variable) = "), Relation.shortened(found)), found)
         }
-        if case .function(let e, let zero) = form, variable == "x" || Relation.onlyAngle(e), !Relation.quickens(e), let d = Solver.details(zero), d.name == variable, !d.solutions.isEmpty,
+        if case .function(let e, let zero) = form, variable == "x" || Relation.onlyAngle(e), !Relation.quickens(e), let d = Solver.details(zero, real: true), d.name == variable, !d.solutions.isEmpty,
            !d.solutions.contains(where: { $0.plain.contains("No") || $0.plain.contains("ℝ") }) {
             let values = d.roots.isEmpty ? Relation.zeros({ self.g($0, 0) }) : Relation.onlyAngle(e) ? Relation.settled(d.roots, e.eval) : d.roots
             // Where the solver could only approximate, the values found, exactly where they can be: −√3, not ≈ −1.73205.

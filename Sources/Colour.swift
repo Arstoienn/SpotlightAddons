@@ -274,7 +274,7 @@ struct Colour {
     private static func tokens(_ text: String) -> [Substring] { text.split { !($0.isASCII && ($0.isLetter || $0.isNumber)) } }
 
     // Whether six digits in what is typed are a colour's and no number: where something in it can be nothing else.
-    // 100000 + 200000 is a sum, facade a word, 1e5000 a power of ten, 12345F a temperature, 1000cd a light and 3dec26 a day.
+    // 100000 + 200000 is a sum, facade a word, 1e5000 a power of ten, 0b1010 a number in binary, 12345F a temperature, 1000cd a light and 3dec26 a day.
     private static func isMeant(_ text: String) -> Bool {
         if text.contains("#") { return true }
         let lower = text.lowercased().trimmingCharacters(in: .whitespaces)
@@ -282,6 +282,7 @@ struct Colour {
         return tokens(text).contains { token in
             guard token.wholeMatch(of: digits) != nil, Double(token) == nil else { return false }
             guard token.contains(where: \.isNumber) else { return Set(token.lowercased()).count == 1 }   // FFFFFF
+            if token.wholeMatch(of: #/0[bB][01]+/#) != nil { return false }   // 0b1010 + 0b0110 is a sum in binary
             return token.wholeMatch(of: #/[1-9][0-9]*(?:[ACFacf]|cd|dB|ac)|[0-9]{1,2}(?i:dec|feb)[0-9]+/#) == nil
         }
     }

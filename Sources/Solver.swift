@@ -11,7 +11,7 @@ struct Solution: Equatable {
 
 enum Solver {
     // What the card says: the answer to what is typed, read once by the pipeline (Pipeline.swift).
-    static func solve(_ typed: String) -> Solution? { answer(typed)?.solution }
+    static func solve(_ typed: String, real: Bool = false) -> Solution? { answer(typed, real: real)?.solution }
 
     // Solved by what it is made of (Strategy.swift): anything but a line, a quadratic or a fraction in x, which
     // have ways of their own.
@@ -1020,6 +1020,74 @@ enum Parser {
         return e
     }
 
+    // Each function written without brackets given them, sin 2x + 1 as sin (2x) + 1 and √4x as √(4x), for what is
+    // about to have values written into it. What it is of ends where State.bare says that it does.
+    static func enclosed(_ text: String, except names: Set<String> = []) -> String {
+        let c = Array(text), raised = Set("⁰¹²³⁴⁵⁶⁷⁸⁹⁻")
+        func isLetter(_ k: Int) -> Bool { k < c.count && c[k].isLetter && c[k].isASCII }
+        func isDigit(_ k: Int) -> Bool { k < c.count && (c[k].isNumber && c[k].isASCII || c[k] == ".") }
+        func run(_ k: Int) -> String { var j = k; while isLetter(j) { j += 1 }; return String(c[k..<j]) }
+        let functions = Functions.names.sorted { $0.count > $1.count }
+        // One name from a run of letters, as splitLetters takes it, and whether it is a function.
+        func name(_ k: Int) -> (length: Int, isFunction: Bool) {
+            let rest = run(k), starts = k == 0 || !isLetter(k - 1)
+            if starts, names.contains(rest) { return (rest.count, false) }
+            if starts, rest.count > 1, functions.contains(rest.lowercased()) { return (rest.count, true) }
+            if let f = functions.first(where: { rest.hasPrefix($0) }) { return (f.count, true) }
+            for word in ["pi", "deg", "rad", "ans", "clip"] where rest.hasPrefix(word) { return (word.count, false) }
+            return (Greek.names.keys.filter { rest.hasPrefix($0) }.map(\.count).max() ?? 1, false)
+        }
+        // The end of a power after k, or k where there is none.
+        func power(_ k: Int) -> Int? {
+            var j = k
+            while j < c.count, raised.contains(c[j]) || c[j] == "!" || c[j] == "°" { j += 1 }
+            guard j < c.count, c[j] == "^" else { return j }
+            j += 1
+            if j < c.count, c[j] == "-" { j += 1 }
+            guard j < c.count else { return nil }
+            if c[j] == "(" {
+                var depth = 0
+                while j < c.count { if c[j] == "(" { depth += 1 } else if c[j] == ")" { depth -= 1; if depth == 0 { return j + 1 } }; j += 1 }
+                return nil
+            }
+            if isDigit(j) { while isDigit(j) { j += 1 }; return j }
+            return isLetter(j) || Greek.symbols.contains(c[j]) || c[j] == "π" ? j + 1 : nil
+        }
+        var out = "", i = 0
+        while i < c.count {
+            let isRoot = c[i] == "√" || c[i] == "∛"
+            guard isRoot || isLetter(i) else { out.append(c[i]); i += 1; continue }
+            let (length, isFunction) = isRoot ? (1, true) : name(i)
+            out += String(c[i..<i + length])
+            i += length
+            guard isFunction, let after = power(i) else { continue }
+            var start = after
+            while start < c.count, c[start] == " " { start += 1 }
+            // What it is of, taken in as long as it is numbers and letters side by side.
+            var j = start, atoms = 0
+            if j < c.count, c[j] == "-" { j += 1 }
+            while true {
+                var k = j
+                while k < c.count, c[k] == " " { k += 1 }
+                if isRoot, atoms > 0, k > j { break }   // √16 x is √16 times x
+                if isDigit(k) {
+                    while isDigit(k) { k += 1 }
+                    if atoms == 0, !isRoot, k + 1 < c.count, c[k] == "/", isDigit(k + 1) { k += 1; while isDigit(k) { k += 1 } }
+                } else if isLetter(k), case let n = name(k), !n.isFunction {
+                    k += n.length
+                    if k + 1 < c.count, c[k] == "_" { k += 1; let digits = isDigit(k); while digits ? isDigit(k) : isLetter(k) { k += 1 } }
+                } else if k < c.count, Greek.symbols.contains(c[k]) || c[k] == "π" { k += 1 } else { break }
+                guard let end = power(k) else { break }
+                j = end
+                atoms += 1
+            }
+            guard atoms > 0, j - start > 1 else { continue }
+            out += String(c[i..<start]) + "(" + String(c[start..<j]) + ")"
+            i = j
+        }
+        return out
+    }
+
     // The letters that are a sum's k: sum(k, from, to, term).
     static func indices(_ tokens: [Token]) -> Set<String> {
         var ks: Set<String> = []
@@ -1041,6 +1109,12 @@ enum Parser {
         ]
         // Capitals are kept: G is not g, and E is a letter where e is Euler's number.
         var s = input
+        // A root sign written without brackets holds what is straight after it and no more: √2/2 is half of √2, and
+        // √3 i is √3 times i, as the app itself writes them. √2x is √(2x).
+        if s.contains("√") {
+            s = s.replacingOccurrences(of: "√([0-9]+(?:\\.[0-9]+)?)\\s+(?=[A-Za-z(])", with: "√($1) ", options: .regularExpression)
+                .replacingOccurrences(of: "√([0-9]+(?:\\.[0-9]+)?[A-Za-zπθ]?|[A-Za-zπθ])(?=\\s*[*/×·÷])", with: "√($1)", options: .regularExpression)
+        }
         // x⁴ and 10⁻³: a run of raised digits is a power.
         let raised: [Character: Character] = ["⁰": "0", "¹": "1", "²": "2", "³": "3", "⁴": "4", "⁵": "5", "⁶": "6", "⁷": "7", "⁸": "8", "⁹": "9", "⁻": "-"]
         if s.contains(where: { raised[$0] != nil }) {

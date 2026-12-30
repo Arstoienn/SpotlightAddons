@@ -99,12 +99,13 @@ extension Solver {
     }
 
     // The card, the working, the copy and ans for what the input was read as.
-    static func answer(_ typed: String) -> Answer? {
+    // real: of a length or a coordinate, asked by another part of the solver, whose complex roots are no answers.
+    static func answer(_ typed: String, real: Bool = false) -> Answer? {
         guard let reading = Analyzer.read(typed) else { return nil }
-        return answer(for: reading)
+        return answer(for: reading, real: real)
     }
 
-    static func answer(for reading: Reading) -> Answer? {
+    static func answer(for reading: Reading, real: Bool = false) -> Answer? {
         let answer: Answer?
         switch reading.intent {
         // Running a command copies nothing, and leaves ans as it was.
@@ -163,6 +164,7 @@ extension Solver {
         case .givenValues(let given):
             answer = Answer(given.solution, details: { given.details }, copy: { given.copyText }, values: { given.values },
                             interpretation: { given.interpretation })
+        case .functionValue(let value): answer = Answer(value.solution, details: { value.details }, copy: { value.copyText }, values: { value.values })
         case .linearSystem(let system):
             let rooted = rooted(system.solution) { system.details }
             answer = Answer(system.solution, details: { rooted.details }, copy: { rooted.copy }, values: { [] })
@@ -205,7 +207,9 @@ extension Solver {
             let rooted = rooted(turned.solution) { turned.details }
             answer = Answer(turned.solution, details: { rooted.details }, copy: { rooted.copy }, values: { [] })
         case .grouped(let grouped, let solution): answer = rooted(solution) { grouped.details }
-        case .solveEquation(let equation, let solution): answer = rooted(solution) { details(of: equation) }
+        case .solveEquation(let equation, let solution): 
+            let complex = real ? nil : ComplexRoots(equation)
+            answer = rooted(complex?.beside(solution) ?? solution) { complex?.beside(details(of: equation)) ?? details(of: equation) }
         }
         answer?.notes = reading.notes
         answer?.judged = reading.judged

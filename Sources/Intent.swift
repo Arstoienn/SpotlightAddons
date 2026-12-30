@@ -27,6 +27,7 @@ enum MathIntent {
     case namedOperation(Algebra)                     // expand, factor, derivative, integrate, limit
     case solveInRange(Domain)
     case givenValues(Given)
+    case functionValue(FunctionValue)                // f(x) = 2x + 1, x = 3 or f(3)
     case linearSystem(LinearSystem)
     case nonlinearSystem(NonlinearSystem)
     case letterSystem(LetterSystem)
@@ -77,7 +78,7 @@ enum MathIntent {
         case .differentialEquation, .taylor, .euler: return "function"
         case .angleIdentity: return "x.squareroot"
         case .namedOperation(let algebra): return algebra.calculus ? "function" : "parentheses"
-        case .solveInRange, .givenValues, .linearSystem, .nonlinearSystem, .letterSystem, .insufficient, .rearrange, .grouped, .solveEquation:
+        case .solveInRange, .givenValues, .functionValue, .linearSystem, .nonlinearSystem, .letterSystem, .insufficient, .rearrange, .grouped, .solveEquation:
             return "x.squareroot"
         case .conversion: return "arrow.left.arrow.right"
         // The calculator's key, ±/, and not =: beside an answer that begins = 2, it would read == 2.
@@ -119,6 +120,7 @@ enum MathIntent {
         case .namedOperation: return "Carrying out a named operation"
         case .solveInRange: return "Solving in a range"
         case .givenValues: return "Writing in the values given"
+        case .functionValue: return "Evaluating a function"
         case .linearSystem, .nonlinearSystem: return "Solving simultaneous equations"
         case .letterSystem: return "Solving simultaneous equations in letters"
         case .insufficient: return "Finding what is wanting"
@@ -229,6 +231,8 @@ enum Analyzer {
         // equations for the unknowns, in that order.
         if asked == nil, let restricted = Relation.restricted(input) { return reading(.relation(restricted)) }
         if LinearSystem.parts(input).count >= 2 {
+            // f(x) = 2x + 1, x = 3: a function and what it is of, not f times x.
+            if let value = FunctionValue.parse(input) { return reading(.functionValue(value)) }
             if let given = Given.parse(input) { return reading(.givenValues(given)) }
             if let system = LinearSystem.parse(input) { return reading(.linearSystem(system)) }
             if let system = NonlinearSystem.parse(input) { return reading(.nonlinearSystem(system)) }

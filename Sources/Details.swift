@@ -99,8 +99,8 @@ extension Expr {
 
 extension Solver {
     // Drop a bare "Hence" that repeats the answer, while keeping the operation that obtained it.
-    static func details(_ typed: String) -> Details? {
-        guard let found = answer(typed), var d = found.details else { return nil }
+    static func details(_ typed: String, real: Bool = false) -> Details? {
+        guard let found = answer(typed, real: real), var d = found.details else { return nil }
         // Keep a step that explains an operation, even if it reaches the final answer. Removing
         // it used to hide an entire one-step integral, or the division that solves an equation.
         if let last = d.steps.last, last.label == "Hence", last.math?.plain == d.solutions.first?.plain { d.steps.removeLast() }
