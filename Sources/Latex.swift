@@ -428,9 +428,10 @@ struct Evaluation {
             return Solution(exact: "\(lead)\(shown == full ? "=" : "≈") \(shown)", approx: nil)
         }
         // What is only known as a decimal, from a root or a sine, is recognised as the fraction it
-        // is to within rounding: sin(π/6) is 1/2.
+        // is to within rounding: sin(π/6) is 1/2. Nothing looser: there is a fraction near anything, and 583931/465
+        // has ten figures of tan(1.57) and is not equal to it. An integral added up strip by strip comes here a number, good to nine.
         let exactly = expr.number?.rational.flatMap { $0.isWhole ? nil : ($0.top, $0.bottom) }
-        if let (p, q) = exactly ?? rational(v), p != 0 {
+        if let (p, q) = exactly ?? rational(v).flatMap({ abs(Double($0.0) / Double($0.1) - v) <= (expr.isNumber ? 1e-9 : 1e-13) * max(1, abs(v)) ? $0 : nil }), p != 0 {
             // A decimal first, and the fraction beneath it, unless the fraction is asked to come first.
             if Options.decimalFirst {
                 // = where the decimal is the whole of it, 2.5; ≈ where it is cut short, 0.333333.

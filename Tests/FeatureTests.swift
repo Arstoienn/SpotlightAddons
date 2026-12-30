@@ -344,6 +344,84 @@ func featureTests() {
     // As it was found: eighteen points short of room above for all six rows, so five of them.
     workingCheck(Perch.of(CGRect(x: 491, y: 257, width: 520, height: 505), heights: ofRows, top: 33, bottom: 948) == Perch(y: 43, height: 206, isAbove: true), "the card of five rows is not above Spotlight")
 
+    // A sine known exactly has the unit circle with its angle; any other the curve with its point. Nothing else has either.
+    for (typed, wanted) in [
+        ("sin(pi/4)", "At π/4, the point on the circle is (√2/2, √2/2). Its vertical coordinate, √2/2, is the sine."),
+        ("cos(210°)", "At 210°, the point on the circle is (−√3/2, −1/2). Its horizontal coordinate, −√3/2, is the cosine."),
+        ("sin(-pi/6)", "At −π/6, the point on the circle is (√3/2, −1/2). Its vertical coordinate, −1/2, is the sine."),
+        ("tan(pi/3)", "At π/3, the point on the circle is (1/2, √3/2). The radius, extended, meets the line x = 1 at a height of √3, which is the tangent."),
+        ("tan(90°)", "At 90°, the point on the circle is (0, 1). The radius is parallel to the line x = 1 and never meets it, so the tangent is undefined."),
+        ("sec(60°)", "At 60°, the point on the circle is (1/2, √3/2). The secant is the reciprocal of its horizontal coordinate, the cosine."),
+        ("arcsin(1/2)", "At π/6, the point on the circle is (√3/2, 1/2). It is the angle from −π/2 to π/2 whose sine is 1/2."),
+        ("2sin(pi/4)cos(pi/4)", "At π/4, the point on the circle is (√2/2, √2/2). Its vertical coordinate, √2/2, is the sine. Its horizontal coordinate, √2/2, is the cosine."),
+        ("sin(pi/6)+cos(pi/3)", "The points on the circle are (√3/2, 1/2) at π/6, (1/2, √3/2) at π/3.")] {
+        let d = Solver.details(typed)
+        workingCheck(d?.unitCircle?.caption == wanted && d?.graph == nil, "\(typed) has on its circle: \(d?.unitCircle?.caption ?? "none")")
+    }
+    for (typed, curve, x, y) in [("sin(1/2)", "y = sin x", 0.5, sin(0.5)), ("sin1/2", "y = sin x", 0.5, sin(0.5)), ("cos(3)", "y = cos x", 3, cos(3.0)), ("sin(500°)", "y = sin x°", 500, sin(500 * Double.pi / 180)),
+                                 ("asin(0.3)", "y = arcsin x", 0.3, asin(0.3)), ("tan(1.5)", "y = tan x", 1.5, tan(1.5)), ("sin(100)", "y = sin x", 100, sin(100.0))] {
+        let g = Solver.details(typed)?.graph, p = g?.points.first
+        workingCheck(g?.curves.first?.label.plain == curve && p.map { abs($0.x - x) < 1e-12 && abs($0.y - y) < 1e-12 } == true && g?.frame.map { $0.x.contains(x) && $0.y.contains(y) } == true, "\(typed) is not on its curve")
+        if let g, let p, case .function(let f) = g.curves[0].shape { workingCheck(abs(f(p.x) - p.y) < 1e-12, "the point of \(typed) is off the curve drawn") }
+    }
+    for typed in ["2+2", "sinh(1)", "sqrt(2)", "sin(1)+sin(20°)", "ln(2)"] {
+        let d = Solver.details(typed)
+        workingCheck(d?.unitCircle == nil && d?.graph == nil, "\(typed) has a drawing of an angle")
+    }
+    // A tangent with no value, and the cotangent beside it, which has one.
+    for typed in ["tan(pi/2)", "tan(90°)", "tan(3pi/2)+1", "tan(-pi/2)", "tan(270°)", "tan(pi/2)*0", "cot(pi)", "sec(pi/2)"] { workingCheck(Solver.solve(typed)?.exact == "Undefined", "\(typed) is \(Solver.solve(typed)?.exact ?? "nil")") }
+    for (typed, wanted) in [("cot(pi/2)", "= 0"), ("cot(90°)", "= 0"), ("cot(pi/4)", "= 1"), ("tan(pi)", "= 0"), ("tan(1.57)", "≈ 1255.77"), ("sin(pi/6)", "= 1/2"), ("tan(1.571)", "≈ −4909.83")] { workingCheck(Solver.solve(typed)?.exact == wanted, "\(typed) is \(Solver.solve(typed)?.exact ?? "nil")") }
+
+    // A complex number on the plane, or the one whose modulus, argument or part is asked for; a real one has no such picture.
+    let both = "The modulus is the distance from the origin, √(3² + 4²) = 5. The argument is the angle from the positive real axis, 0.927295 rad, or 53.1301°."
+    for (typed, wanted) in [
+        ("3+4i", both), ("z = 3+4i", both),
+        ("|3+4i|", "The modulus is the distance from the origin, √(3² + 4²) = 5."), ("modulus(3+4i)", "The modulus is the distance from the origin, √(3² + 4²) = 5."), ("mod(3+4i)", "The modulus is the distance from the origin, √(3² + 4²) = 5."),
+        ("arg(1+i)", "The argument is the angle from the positive real axis, π/4 rad, or 45°."), ("argument(-1-i)", "The argument is the angle from the positive real axis, −3π/4 rad, or −135°."),
+        ("Re(3-4i)", "The real part is the horizontal coordinate, 3."), ("Im(3-4i)", "The imaginary part is the vertical coordinate, −4."),
+        ("conj(3+4i)", "The conjugate of 3 + 4i is 3 − 4i, its reflection in the real axis. The modulus is unchanged, and the argument changes sign."),
+        ("(1+2i)(3-i)", "The modulus is the distance from the origin, √(5² + 5²) = 5√2. The argument is the angle from the positive real axis, π/4 rad, or 45°."),
+        ("5i", "The modulus is the distance from the origin, 5. The argument is the angle from the positive real axis, π/2 rad, or 90°.")] {
+        let d = Solver.details(typed)
+        workingCheck(d?.argand?.caption == wanted, "\(typed) has on its plane: \(d?.argand?.caption ?? "none")")
+    }
+    for (typed, wanted) in [("modulus(3+4i)", "= 5"), ("argument(1+i)", "= π/4"), ("Re(3-4i)", "= 3"), ("Im(3-4i)", "= −4"), ("mod(7,3)", "= 1"), ("z = 3+4i", "= 3 + 4i")] { workingCheck(Solver.solve(typed)?.exact == wanted, "\(typed) is \(Solver.solve(typed)?.exact ?? "nil")") }
+    for typed in ["(1+i)^8", "3+4", "abs(-3)", "i^2"] { workingCheck(Solver.details(typed)?.argand == nil, "\(typed) is on the complex plane") }
+
+    // An expression in x and y completes its squares; one in x alone does when it is told to, and is factorised otherwise.
+    card("3x^2+14x+8+3y^2", "= 3(x + 7/3)² + 3y² − 25/3", "Minimum value: −25/3 at (−7/3, 0)")
+    card("x^2+y^2-4x+6y", "= (x − 2)² + (y + 3)² − 13", "Minimum value: −13 at (2, −3)")
+    card("-2x^2+8x-y^2+1", "= −2(x − 2)² − y² + 9", "Maximum value: 9 at (2, 0)")
+    card("x^2-y^2+2x", "= (x + 1)² − y² − 1", "Completed square")
+    card("complete the square x^2+6x+5", "= (x + 3)² − 4", "Minimum value: −4 at x = −3")
+    card("completing the square of 2x^2-5x+1", "= 2(x − 5/4)² − 17/8", "Minimum value: −17/8 at x = 5/4")
+    card("x^2+6x+5", "= (x + 5)(x + 1)", "Factorised")
+    workingCheck(Solver.details("3x^2+14x+8+3y^2")?.note == "Set equal to 0, this is a circle with centre (−7/3, 0) and radius 5/3." && Solver.details("3x^2+14x+8+3y^2")?.graph != nil, "the circle is not said")
+    for typed in ["x^2+xy+y^2", "x^2+y^2", "2x+3y", "complete the square x^3+x"] { workingCheck(Solver.solve(typed)?.approx?.contains("value:") != true && Solver.solve(typed)?.approx != "Completed square", "\(typed) has no square to complete") }
+    for (a, b, c, d, e) in [(3, 14, 8, 3, 0), (1, -4, 0, 1, 6), (-2, 8, 1, -1, 0), (5, 3, -7, 2, -9), (1, 7, 2, -4, 5), (-3, -11, 6, 7, 1), (6, 1, 0, 1, 0), (9, -12, 4, 4, 20)] {
+        // As it is typed: neither 1x² nor 0y.
+        let typed = [(a, "x^2"), (b, "x"), (c, ""), (d, "y^2"), (e, "y")].filter { $0.0 != 0 }.map { k, m in (abs(k) == 1 && !m.isEmpty ? (k < 0 ? "-" : "") : "\(k)") + m }.joined(separator: "+").replacingOccurrences(of: "+-", with: "-")
+        let copied = Solver.copy(typed) ?? ""
+        for (x, y) in [(1.3, -0.7), (-2.1, 3.4)] {
+            let made = "(" + copied.replacingOccurrences(of: "x", with: "(\(x))").replacingOccurrences(of: "y", with: "(\(y))") + ")*1", want = Double(a) * x * x + Double(b) * x + Double(c) + Double(d) * y * y + Double(e) * y
+            workingCheck(copied.contains(")²") && Solver.values(made).first.map { abs($0 - want) < 1e-9 } == true, "\(typed) was made \(copied), which is not equal to it: \(Solver.values(made)), \(want)")
+        }
+    }
+
+    // Versions in their order, and only of figures; a release only with a file and its digest.
+    for (a, b) in [("1.3.0", "1.4.0"), ("1.9.9", "1.10.0"), ("v1.4", "1.4.1"), ("0.9", "1.0")] { workingCheck(Version(a)! < Version(b)! && !(Version(b)! < Version(a)!), "\(a) is not before \(b)") }
+    workingCheck(Version("v1.4.0") == Version("1.4") && ["", "1", "1.x", "1..2", "latest", "1.2.3.4.5", "1.2-beta", "-1.2"].allSatisfy { Version($0) == nil }, "what is no version was read as one")
+    func release(_ change: (inout [String: Any], inout [String: Any]) -> Void) -> Release? {
+        var asset: [String: Any] = ["name": "a.zip", "size": 5, "digest": "sha256:" + String(repeating: "AB", count: 32), "browser_download_url": "https://github.com/a.zip"]
+        var all: [String: Any] = ["tag_name": "v1.4.0", "html_url": "https://github.com/a", "draft": false, "prerelease": false, "body": "What it is.\r\n\r\n**Fixed**\r\n- One.\r\n- Two.\r\n\r\nThe download is large."]
+        change(&all, &asset)
+        if all["assets"] == nil { all["assets"] = [asset] }
+        return (try? JSONSerialization.data(withJSONObject: all)).flatMap(Release.init)
+    }
+    workingCheck(release { _, _ in }.map { $0.version == Version("1.4.0")! && $0.digest == String(repeating: "ab", count: 32) && $0.notes == ["**Fixed**", "- One.", "- Two."] } == true, "a release was not read")
+    workingCheck(release { a, _ in a["draft"] = true } == nil && release { a, _ in a["prerelease"] = true } == nil && release { a, _ in a["tag_name"] = "nightly" } == nil && release { a, _ in a["assets"] = [Any]() } == nil
+                 && release { _, b in b["digest"] = NSNull() } == nil && release { _, b in b["digest"] = "md5:00" } == nil && release { _, b in b["name"] = "a.dmg" } == nil && Release(Data("no".utf8)) == nil, "what cannot be installed was taken for a release")
+
     // The time in astronomy is the city's own.
     AstronomyEngine.synchronous = true
     defer { AstronomyEngine.synchronous = false }

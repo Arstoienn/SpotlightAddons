@@ -51,7 +51,7 @@ final class DetailPanel {
         // Tall enough for a drawing to be seen whole, with its title and the buttons under it, once scrolled to.
         // Astronomy's pages are each a drawing, or a list, by itself.
         foot = spotlightBottom
-        least = answer.isAstronomy || details.chromaticity != nil || details.sheets.contains(where: \.look.isMap) ? 600 : details.graph != nil || details.diagram != nil || details.circuit != nil || details.bishop != nil ? 460 : 360
+        least = answer.isAstronomy || details.chromaticity != nil || details.sheets.contains(where: \.look.isMap) ? 600 : details.graph != nil || details.unitCircle != nil || details.argand != nil || details.diagram != nil || details.circuit != nil || details.bishop != nil ? 460 : 360
         let (height, onSpotlight) = size(spotlightBottom)
         let target = NSRect(x: card.minX, y: card.maxY - height, width: width, height: height)
         // Room round the glass for the shadow drawn by hand.
@@ -943,6 +943,20 @@ struct DetailContent: View {
             if let chromaticity = d.chromaticity {
                 section("CIE 1931 chromaticity", index: 2) {
                     ChromaticityDiagram(diagram: chromaticity)
+                }
+            }
+            if let argand = d.argand {
+                section("Argand diagram", index: 3) {
+                    ArgandView(argand: argand)
+                        .padding(.horizontal, 14).padding(.top, 10).padding(.bottom, 12)
+                        .background(RoundedRectangle(cornerRadius: Chrome.inner, style: .continuous).fill(.quaternary.opacity(0.5)))
+                }
+            }
+            if let circle = d.unitCircle {
+                section("Unit circle", index: 3) {
+                    UnitCircleView(circle: circle)
+                        .padding(.horizontal, 14).padding(.top, 10).padding(.bottom, 12)
+                        .background(RoundedRectangle(cornerRadius: Chrome.inner, style: .continuous).fill(.quaternary.opacity(0.5)))
                 }
             }
             if let graph = d.graph {

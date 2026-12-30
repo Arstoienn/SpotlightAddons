@@ -9,7 +9,6 @@ import UserNotifications
 enum Crash {
     private static let mark = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Logs/SpotlightAddons.crashed")
     private static let reports = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Logs/DiagnosticReports")
-    private static let notifications = CrashNotifications()
 
     // Whether this launch is the one after a crash, which opens quietly, as at login.
     static var reopened: Bool { CommandLine.arguments.contains("--after-crash") }
@@ -84,20 +83,30 @@ enum Crash {
     }
 
     private static func notify(_ reopened: Bool) {
-        let center = UNUserNotificationCenter.current()
-        center.delegate = notifications
-        center.requestAuthorization(options: [.alert]) { granted, _ in
-            guard granted else { return }
-            let content = UNMutableNotificationContent()
-            content.title = "Spotlight Add-ons quit unexpectedly"
-            content.body = (reopened ? "It has been opened again. " : "") + "What happened is recorded in SpotlightAddons.log; click to open it."
-            center.add(UNNotificationRequest(identifier: "crash", content: content, trigger: nil))
-        }
+        Notices.show("crash", "Spotlight Add-ons quit unexpectedly", (reopened ? "It has been opened again. " : "") + "What happened is recorded in SpotlightAddons.log; click to open it.")
     }
 }
 
-// The notification shown even though the app is the one in front, and a click on it opens the log.
-final class CrashNotifications: NSObject, UNUserNotificationCenterDelegate {
+// What the app has to say while it has no window: that it crashed, or that there is a newer version. Shown even though the
+// app is the one in front; what a click on each opens is by its name.
+final class Notices: NSObject, UNUserNotificationCenterDelegate {
+    private static let shared = Notices()
+    static var opened: [String: () -> Void] = ["crash": { NSWorkspace.shared.open(Log.url) }]
+
+    // As the app starts, so that a click on one from before it was last quit is told of too.
+    static func listen() { UNUserNotificationCenter.current().delegate = shared }
+
+    static func show(_ name: String, _ title: String, _ body: String) {
+        listen()
+        let center = UNUserNotificationCenter.current()
+        center.requestAuthorization(options: [.alert]) { granted, _ in
+            guard granted else { return }
+            let content = UNMutableNotificationContent()
+            (content.title, content.body) = (title, body)
+            center.add(UNNotificationRequest(identifier: name, content: content, trigger: nil))
+        }
+    }
+
     func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification,
                                 withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void) {
         completionHandler([.banner, .list])
@@ -105,7 +114,8 @@ final class CrashNotifications: NSObject, UNUserNotificationCenterDelegate {
 
     func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
                                 withCompletionHandler completionHandler: @escaping () -> Void) {
-        DispatchQueue.main.async { NSWorkspace.shared.open(Log.url) }
+        let name = response.notification.request.identifier
+        DispatchQueue.main.async { Notices.opened[name]?() }
         completionHandler()
     }
 }

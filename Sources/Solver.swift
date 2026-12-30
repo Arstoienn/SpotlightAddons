@@ -182,6 +182,7 @@ indirect enum Expr {
         case .neg(let a): return a.undefinedReason
         case .call(let f, let a):
             if f == "log" || f == "ln", a.eval(0) == 0 { return "The logarithm of zero is not defined." }
+            if ["tan", "tan°"].contains(f), a.eval(0).isFinite, eval(0).isInfinite { return "The tangent is sine divided by cosine, and the cosine of this angle is 0." }
             return a.undefinedReason
         case .op(let o, let a, let b):
             if o == "/", b.eval(0) == 0 { return "It is divided by zero." }
@@ -251,6 +252,7 @@ indirect enum Expr {
         }
     }
 
+    var isNumber: Bool { switch self { case .num: true; case .neg(let a): a.isNumber; default: false } }
     var hasUnknown: Bool {
         switch self {
         case .unknown: return true
@@ -590,7 +592,7 @@ enum Functions {
         case "sqrt": return v.squareRoot()
         case "sin": return crossing(sin(v), v)
         case "cos": return crossing(cos(v), v)
-        case "tan": return crossing(tan(v), v)
+        case "tan": return crossing(cos(v), v) == 0 ? .infinity : crossing(tan(v), v)   // at π/2 it has no value, and not 1.6×10¹⁶
         case "asin": return asin(v)
         case "acos": return acos(v)
         case "atan": return atan(v)
@@ -602,7 +604,7 @@ enum Functions {
         case "frac": return v - v.rounded(.towardZero)
         case "sec": return 1 / apply("cos", v)
         case "csc": return 1 / apply("sin", v)
-        case "cot": return 1 / apply("tan", v)
+        case "cot": return apply("cos", v) / apply("sin", v)
         case "sech": return 1 / cosh(v)
         case "csch": return 1 / sinh(v)
         case "coth": return 1 / tanh(v)

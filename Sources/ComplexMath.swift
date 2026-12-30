@@ -48,7 +48,12 @@ struct ComplexValue {
     var expr: Expr
 
     // Whether the input is for this: i stands alone in it, and nothing else is a letter.
-    static func parse(_ input: String, force: Bool = false) -> ComplexValue? {
+    static func parse(_ typed: String, force: Bool = false) -> ComplexValue? {
+        // As they are written by hand: mod z, Re z, and z = 3 + 4i, which asks after z.
+        var input = typed.replacingOccurrences(of: "^\\s*[zw]\\s*=(?=.*i)", with: "", options: .regularExpression)
+        for (name, ours) in [("modulus|mod", "abs"), ("argument", "arg"), ("re", "real"), ("im", "imag")] {
+            input = input.replacingOccurrences(of: "(?<![a-z])(?:\(name))\\s*\\((?!.*,)", with: ours + "(", options: [.regularExpression, .caseInsensitive])
+        }
         guard Options.arithmetic, !input.contains("="), !input.contains(",") else { return nil }
         guard var tokens = try? Parser.tokenize(input), !tokens.isEmpty else { return nil }
         let hasI = tokens.contains(.letter("i"))
@@ -119,7 +124,7 @@ struct ComplexValue {
         }
     }
 
-    private static func part(_ x: Double) -> String {
+    static func part(_ x: Double) -> String {
         if x == 0 { return "0" }
         if Options.exact, abs(x) < 1e7, let (p, q) = rational(x), q <= 1000, abs(Double(p) / Double(q) - x) <= 1e-12 * max(1, abs(x)) {
             return fraction(p, q)
@@ -187,6 +192,7 @@ struct ComplexValue {
                                 note: "The modulus is the distance from the origin, and the argument the angle from the positive real axis."))
             d.solutions.append(t(polar))
         }
+        d.argand = Argand(self)
         return d
     }
 

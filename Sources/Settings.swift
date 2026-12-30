@@ -119,7 +119,7 @@ enum Prefs {
 private let defaultSettings: [String: Any] = [
     "degrees": false, "figures": 6, "exact": true, "decimalFirst": true, "arithmetic": true, "paths": true, "commands": false, "commandReturn": true, "astronomy": true,
     "basePrefix": false, "constant.g": true, "constant.G": true,
-    "constant.c": true, "precise": false, "constantValue.g": 0.0, "constantValue.G": 0.0, "constantValue.c": 0.0, "copyAsShown": false, "copyLatex": true, "returnCopies": true, "log": false, "welcome": true,
+    "constant.c": true, "precise": false, "constantValue.g": 0.0, "constantValue.G": 0.0, "constantValue.c": 0.0, "copyAsShown": false, "copyLatex": true, "returnCopies": true, "log": false, "welcome": true, "checkForUpdates": true,
 ]
 
 // A line under a setting or a section: what it does, in a sentence.
@@ -197,6 +197,7 @@ struct GeneralSettings: View {
                     }
                 }
             }
+            UpdateSection()
             Section("Startup") {
                 Toggle(isOn: Binding(get: { atLogin }, set: openAtLogin)) {
                     RowLabel(title: "Open at login", detail: loginProblem)
@@ -226,7 +227,7 @@ struct GeneralSettings: View {
                 }
             }
             Section {
-                LabeledContent("Version \(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "")") {
+                LabeledContent("Spotlight Add-ons") {
                     HStack {
                         Button("Reset All Settings…") { resetting = true }
                         Button("Quit") { NSApp.terminate(nil) }
@@ -264,6 +265,63 @@ struct GeneralSettings: View {
         let now = SMAppService.mainApp.status == .enabled
         if now != atLogin { Haptic.choice() }
         atLogin = now
+    }
+}
+
+// Which version this is, whether there is a later one, what is new in that, and the button that puts it in place.
+private struct UpdateSection: View {
+    @AppStorage("checkForUpdates") private var automatic = true
+    private let updater = Updater.shared
+
+    private var release: Release? {
+        switch updater.state { case .available(let r), .downloading(let r, _), .installing(let r), .failed(_, let r?): r; default: nil }
+    }
+    private var status: String {
+        switch updater.state {
+        case .checking: "Checking…"
+        case .current: "The latest version"
+        case .available(let r): "Version \(r.version) is available, \(ByteCountFormatter.string(fromByteCount: Int64(r.size), countStyle: .file))"
+        case .downloading(let r, let part): "Downloading version \(r.version): \(Int(part * 100))%"
+        case .installing(let r): "Verifying version \(r.version); the app then reopens"
+        case .failed(let why, _): why.said
+        case .idle: updater.checked.map { "Last checked " + $0.formatted(.relative(presentation: .named)) } ?? "Not yet checked"
+        }
+    }
+
+    var body: some View {
+        Section("Updates") {
+            LabeledContent {
+                switch updater.state {
+                case .checking, .installing: ProgressView().controlSize(.small)
+                case .downloading(_, let part): ProgressView(value: part).frame(width: 120)
+                case .available: Button("Update") { updater.install() }.buttonStyle(.borderedProminent)
+                case .failed(_, let r?):
+                    HStack {
+                        Button("Download by Hand") { NSWorkspace.shared.open(r.page) }
+                        Button("Try Again") { updater.install() }
+                    }
+                default: Button("Check for Updates") { updater.check() }
+                }
+            } label: {
+                RowLabel(title: "Version \(Updater.version)", detail: status)
+            }
+            if let release, !release.notes.isEmpty {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 5) {
+                        ForEach(Array(release.notes.enumerated()), id: \.offset) { _, line in
+                            let point = line.hasPrefix("- ")
+                            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                                if point { Text("•").foregroundStyle(.secondary) }
+                                Text((try? AttributedString(markdown: point ? String(line.dropFirst(2)) : line)) ?? AttributedString(line)).fixedSize(horizontal: false, vertical: true)
+                            }
+                        }
+                    }
+                    .font(.callout).frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 2)
+                }
+                .frame(maxHeight: 150)
+            }
+            Switch(title: "Check for updates automatically", detail: "GitHub is asked once a day for the latest release. An update is installed only when Update is clicked.", isOn: $automatic)
+        }
     }
 }
 

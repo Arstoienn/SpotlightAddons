@@ -359,6 +359,16 @@ hand; nonlinear ones (`x^2+y^2=25, x+y=7`) numerically, with simple values writt
 
 ### Digests, paths, commands, the answer before
 
+- `3x^2+14x+8+3y^2`, an expression in x and y, completes the square, 3(x + 7/3)² + 3y² − 25/3, with its least or greatest value and the
+  circle, ellipse, hyperbola or parabola it is when set equal to 0. In one letter, `complete the square x^2+6x+5` does the
+  same; by itself that is factorised.
+- `sin(pi/4)`, `cos(210°)`, `tan(pi/3)`, `arcsin(1/2)`: an angle whose values are known exactly has the unit circle in the
+  panel, with its radius, its sine and cosine as the sides of a triangle, and the one asked for in colour; a tangent is measured
+  on the line x = 1. Any other, `sin(1/2)`, has the curve with its point on it. `tan(pi/2)` is undefined, and the circle
+  shows why.
+- `3+4i`, `|3+4i|`, `modulus(3+4i)`, `argument(1+i)`, `Re(3-4i)`, `conj(3+4i)`: the number on an Argand diagram, the line to it as long
+  as its modulus, its argument the angle of that, and its real and imaginary parts the sides under it; what was asked for is
+  in colour.
 - `base64(hello)` and `hello to base64` write text in base 64; `unbase64(aGVsbG8=)` and `base64 decode aGVsbG8=` read it back.
 - `unix 1735530000` and `1735530000 to date` give the date and time, here and in UTC, in seconds, milliseconds or microseconds as the
   figures say; `unix time` gives the present one, and `2026-12-30 14:00 to unix` that of a date.
@@ -515,6 +525,11 @@ it does, or an example of what is typed for it. Opened by the login, the app kee
 one light tap when a switch is turned or a choice is made, and nothing else. The page last looked at is the one it
 opens on.
 
+- **Updates**, in General: the version there is, and a button that asks GitHub for the latest release; it is asked once a
+  day too, unless that is turned off, and a notification says when there is one. **Update** downloads it, checks it against the
+  digest GitHub gives and that it is signed by the same developer as this copy, and puts it in place of this one, which is
+  put back should the new one not open. Nothing is installed without that click, and nothing is sent but the request. A copy
+  built from source without a developer's signature cannot be verified against, and is updated by hand.
 - **General**: whether it may read Spotlight (with a button to the Accessibility pane of System Settings when it may
   not), opening at login, the note shown when it is opened, each source of exchange rates (national currencies, digital currencies, metals) with
   when it was last updated and a button to refresh it, the log, with a button to show it in Finder (a crash is always written in it, with
@@ -548,6 +563,7 @@ list; every other key, and these at any other time, reach Spotlight untouched.
 
 ```bash
 ./build.sh   # builds, signs, installs into /Applications and restarts it
+./build.sh --release   # packs it for a release on GitHub, as the updater expects it
 ./test.sh    # the solver's tests
 ./test.sh --booklets   # every question in Tests/booklets.json, from the IB formula and data booklets
 ./test.sh --fuzz   # questions made up at random, of 65 kinds, answers and working checked by SymPy; --seed, --count, --only

@@ -26,6 +26,8 @@ struct Details {
     var truthTable: TruthTable? = nil       // a logic circuit's every row
     var circuit: CircuitLayout? = nil       // and its gates, drawn
     var probe: CircuitProbe? = nil          // the row they are both looking at
+    var argand: Argand? = nil               // a complex number, on the plane
+    var unitCircle: UnitCircle? = nil       // the angle of a sine whose value is known exactly, on the circle
     var chromaticity: Chromaticity? = nil   // a colour's place on the CIE 1931 diagram, drawn in place of the graph
     var diagram: AstroDiagram? = nil        // an orbit, a star on the H–R diagram, a black hole, a spectrum, drawn above the graph
     var astronomyWorking: AstronomyWorking? = nil
@@ -182,6 +184,14 @@ func wholly(bracketed s: String) -> Bool {
 // done at once, and the expression written out again, until one number is left. The nested
 // fractions of a PES calculation come down subtraction, then division, then division.
 func evaluationDetails(_ ev: Evaluation) -> Details {
+    var d = worked(ev)
+    // tan(π/2): there is nothing to be worked out on the way to there being no value.
+    if ev.solution?.exact == "Undefined", let why = ev.expr.undefinedReason, why.hasPrefix("The tangent") { d.steps = [Step(label: "Why there is no value", math: nil, note: why)] }
+    Trigonometry.draw(ev.expr, in: &d)
+    return d
+}
+
+private func worked(_ ev: Evaluation) -> Details {
     // With no name the sum stands by itself, and each line of working begins with its "=".
     let lead = ev.name.map { "\($0) = " } ?? "= "
     var d = Details(name: ev.name ?? "", equation: row(t(ev.name == nil ? "" : lead), typeset(ev.expr, "")), steps: [], solutions: [],

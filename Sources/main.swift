@@ -55,7 +55,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        Notices.opened["update"] = { [weak self] in self?.settings.show(status: true) }
+        Notices.listen()
         Crash.watch()
+        Updater.shared.begin()
         SettingsButton.open = { [weak self] in self?.settings.show() }
         CompletionFace.choose = { [weak self] index in
             guard let self, var list = completion, list.items.indices.contains(index) else { return }

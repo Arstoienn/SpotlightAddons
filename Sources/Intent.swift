@@ -184,6 +184,7 @@ enum Analyzer {
         if let proof = Proof.parse(typed) { return Reading(intent: .proof(proof), input: typed) }
         // Measurements, dates and points, each read before its words or commas turn it away.
         if let uncertain = Uncertain.parse(typed) { return Reading(intent: .uncertain(uncertain), input: typed) }
+        if let square = Unfinished.asked(Latex.plain(typed)) { return Reading(intent: .unfinished(square), input: typed) }
         if let moment = Moment.parse(typed) { return Reading(intent: .moment(moment), input: typed) }
         if typed.range(of: "linreg", options: .caseInsensitive) == nil, let fit = Fit.parse(typed) { return Reading(intent: .fit(fit), input: typed) }
         let asTyped = typed   // before it is tidied: lcm(4,6) is not bracketed as it was written

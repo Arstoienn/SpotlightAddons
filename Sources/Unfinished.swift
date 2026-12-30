@@ -13,10 +13,17 @@ struct Unfinished {
     let spelled: Math
     let letters: [String]
     private let expr: Expr?         // in its one letter, where it has only one
+    private let square: CompletedSquare?   // what there is to be done with it after all
 
     private static let usual: Set<String> = ["x", "y", "z", "n", "t", "θ"]
 
-    static func parse(_ input: String) -> Unfinished? {
+    // complete the square x² + 6x + 5: in so many words, for one letter as well.
+    static func asked(_ input: String) -> Unfinished? {
+        guard let words = input.range(of: "^\\s*complet(e|ing|ed) (the )?square( form)?( of| for| in)?\\s*:?\\s*", options: [.regularExpression, .caseInsensitive]) else { return nil }
+        return parse(String(input[words.upperBound...]), asked: true).flatMap { $0.square == nil ? nil : $0 }
+    }
+
+    static func parse(_ input: String, asked: Bool = false) -> Unfinished? {
         let text = input.trimmingCharacters(in: .whitespaces)
         guard text.count <= 60, !text.hasPrefix("802.11"), text != "7z", text.contains(where: \.isNumber),
               !text.contains(where: { "=<>≤≥≠≈,?!|&[]{}%\"'".contains($0) }) else { return nil }
@@ -39,7 +46,7 @@ struct Unfinished {
             var state = Parser.State(tokens: tokens, unknown: letters[0], constants: [])
             one = (try? state.expression()).flatMap { state.at == tokens.count ? $0 : nil }
         }
-        return Unfinished(header: typeset(read, ""), spelled: spelled(read, alone: true), letters: letters, expr: one)
+        return Unfinished(header: typeset(read, ""), spelled: spelled(read, alone: true), letters: letters, expr: one, square: asked || letters.count > 1 ? CompletedSquare(read, header: typeset(read, ""), letters: letters) : nil)
     }
 
     // Every product written with its sign: 2 · x + 3, 2 · (x + 1), and x · x for x² by itself.
@@ -68,10 +75,11 @@ struct Unfinished {
     private var isSpelledOut: Bool { spelled.plain != header.plain }
 
     // 2 · x; and where there is no product to write out, x + 3, that it wants something.
-    var solution: Solution { Solution(exact: isSpelledOut ? spelled.plain : "Insufficient information", approx: wanted) }
-    var copyText: String { header.plain.replacingOccurrences(of: "−", with: "-") }
+    var solution: Solution { square?.solution ?? Solution(exact: isSpelledOut ? spelled.plain : "Insufficient information", approx: wanted) }
+    var copyText: String { square?.copyText ?? header.plain.replacingOccurrences(of: "−", with: "-") }
 
     var details: Details {
+        if let square { return square.details }
         var steps: [Step] = []
         if isSpelledOut {
             steps.append(Step(label: "Writing out each product", math: row(header, t(" = "), spelled),

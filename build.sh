@@ -4,7 +4,9 @@ set -e
 cd "$(dirname "$0")"
 
 # --no-install builds a reviewable app entirely in this worktree.
-case "${1:-}" in --no-install|"") ;; *) echo "Usage: ./build.sh [--no-install]" >&2; exit 2 ;; esac
+# --release does the same, stamped with the time so that the signature outlives the certificate, and packs it into the
+# file a release on GitHub has. The updater in the app takes the first .zip of the latest release, and nothing not so signed.
+case "${1:-}" in --no-install|--release|"") ;; *) echo "Usage: ./build.sh [--no-install|--release]" >&2; exit 2 ;; esac
 ./setup-astronomy.sh
 app="build/Spotlight Add-ons.app"
 rm -rf "$app"
@@ -21,11 +23,24 @@ swiftc -O -wmo -num-threads 8 -o "$app/Contents/MacOS/SpotlightAddons" Sources/*
 
 # A real identity keeps the Accessibility permission across rebuilds; ad hoc loses it every time.
 identity=$(security find-identity -v -p codesigning | awk -F'"' '/Apple Development/ { print $2; exit }')
+stamp=--timestamp=none
+[ "${1:-}" = "--release" ] && stamp=--timestamp
 # Sign nested Python executables and extensions before signing the app bundle.
-find "$app/Contents/Resources/Astronomy/runtime" -type f \( -name '*.so' -o -name '*.dylib' -o -name 'python3.13' \) -exec codesign --force --sign "${identity:--}" {} \;
-codesign --force --sign "${identity:--}" "$app"
+find "$app/Contents/Resources/Astronomy/runtime" -type f \( -name '*.so' -o -name '*.dylib' -o -name 'python3.13' \) -print0 | xargs -0 -n 20 -P 4 codesign --force $stamp --sign "${identity:--}"
+codesign --force $stamp --sign "${identity:--}" "$app"
 "$app/Contents/MacOS/SpotlightAddons" --astronomy-check '@redshift(500 nm,600 nm)' > build/astronomy-package-check.txt
 codesign --verify --deep --strict "$app"
+if [ "${1:-}" = "--release" ]; then
+    version=$(plutil -extract CFBundleShortVersionString raw "$app/Contents/Info.plist")
+    zip="build/Spotlight-Add-ons-$version.zip"
+    rm -f "$zip"
+    # What the updater asks of it, asked here first.
+    codesign --verify --deep --strict -R='anchor apple generic and identifier "com.arstoienn.spotlight-addons" and certificate leaf[subject.OU] = "QG56YM9F53"' "$app"
+    ditto -c -k --keepParent "$app" "$zip"
+    rm -rf "$app"
+    echo "Packed $zip; release it as v$version"
+    exit 0
+fi
 if [ "${1:-}" = "--no-install" ]; then
     echo "Built $app"
     exit 0
