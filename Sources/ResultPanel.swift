@@ -6,6 +6,8 @@ import SwiftUI
 // going to Spotlight; resting the pointer on it opens the working.
 final class ResultPanel {
     var onHover: () -> Void = {}
+    var onApproach: () -> Void = {}   // the pointer has come onto it, and may be about to stop
+    var onPassed: () -> Void = {}     // and has gone again without
     private var panel: NSPanel!
     private let face = NSHostingView(rootView: CardView(answer: CardText(solution: Solution(exact: "", approx: nil))))
     private var card = CardText(solution: Solution(exact: "", approx: nil))
@@ -38,6 +40,8 @@ final class ResultPanel {
 
         let content = ClickView()
         content.onEnter = { [weak self] in self?.onHover() }
+        content.onApproach = { [weak self] in self?.onApproach() }
+        content.onPassed = { [weak self] in self?.onPassed() }
         panel.contentView = content
         face.removeFromSuperview()
         face.frame = content.bounds
@@ -141,19 +145,26 @@ final class ResultPanel {
 // nothing. Nor does one that has not moved: a card that comes up under a pointer left where it was,
 // as it does at every key while typing, is not the pointer brought to it. Moved on the card, it opens.
 private final class ClickView: NSView {
-    var onEnter: () -> Void = {}
+    var onEnter: () -> Void = {}, onApproach: () -> Void = {}, onPassed: () -> Void = {}
     private let poise = Poise()
 
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
     func watch() {
         guard !poise.isWatching else { return }
-        poise.whenSlowed(inside: { [weak self] in self?.window?.frame.contains(RowTargetView.pointer()) == true }) { [weak self] in self?.onEnter() }
+        poise.whenSlowed(inside: { [weak self] in self?.window?.frame.contains($0) == true }, { [weak self] in self?.onEnter() }, otherwise: { [weak self] in self?.onPassed() })
+        onApproach()
     }
 
     override func mouseEntered(with event: NSEvent) { watch() }
     override func mouseMoved(with event: NSEvent) { watch() }
-    override func mouseExited(with event: NSEvent) { poise.stop() }
+    override func mouseExited(with event: NSEvent) {
+        poise.stop()
+        // One going to and fro is soon back, and what has been made ready for it is kept so long.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in
+            if let self, !poise.isWatching { onPassed() }
+        }
+    }
 
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
@@ -241,7 +252,7 @@ struct CardFace: View {
                         // rather than cut off from below as the room shrinks; back the same way.
                         .scaleEffect(showInput || Motion.reduced ? 1 : 0.9, anchor: .leading)
                         .opacity(showInput ? 1 : 0)
-                        .animation(.easeOut(duration: showInput ? 0.22 : 0.12), value: showInput)
+                        .animation(.easeOut(duration: (showInput ? 0.22 : 0.12) * Motion.share), value: showInput)
                         .frame(height: showInput ? answer.inputHeight : 0, alignment: .top)
                 }
                 Group {

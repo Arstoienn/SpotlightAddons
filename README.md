@@ -491,7 +491,7 @@ The top of the panel is the card itself, so opening it moves nothing. Below it:
   is lit, with the copy sign at its end: click it to copy it, as LaTeX or as it is shown (the
   Clipboard page says which; LaTeX unless changed), and right-click it for the other. The first line is what was typed, as
   it was read, so `(20/3)` copies as `\left(\frac{20}{3}\right)`: brackets round a fraction or a sum are drawn tall, and copied with `\left` and `\right`.
-- **Copying the whole of it**: *Copy Working*, at the end of the heading, copies what was typed, every step with its
+- **Copying the whole of it**: *Copy Working*, at the foot of the panel, copies what was typed, every step with its
   name and note, and the answers. As LaTeX it is Markdown with the mathematics between `$$`, which Obsidian typesets when
   it is pasted; as text, each line is as it is shown. Of astronomy it copies every page.
 - **Copying the answer**: the button at the end of the card copies the answer as a number,
@@ -532,7 +532,8 @@ The card and its panel keep to these throughout, so that every kind of answer re
   repeat it.
 - **The pointer is asked how fast it is going**: one in a hurry is on its way somewhere else, and neither opens a card it
   crosses nor closes a panel it leaves; where it slows is where it was going, and that is answered at once. One thrown
-  to and fro is slow each time it turns round, but its speed is then changing fastest: it has to be slow and steady.
+  to and fro is slow each time it turns round, but its speed is then changing fastest: it has to be slow and steady. The panel is made ready
+  while that is being seen, so that it begins to open as soon as it is known.
 - **Movement** never overshoots and can be turned round: the pointer brought back while the panel closes opens it again from
   where it is. A press shows as the button goes down. A graph let go of while still being dragged carries on and slows to
   a stop, and gives way at once when it is taken hold of.
@@ -564,7 +565,8 @@ opens on.
   2.5, with 5/2 beneath: the default) or as a fraction; whether a base is marked 0x, 0b, 0o; what the copy button and
   a line of the working copy; and whether Return copies while the pointer is on the card.
 - **Cards**: the appearance of the card and its panel, which is Spotlight's own as it is found to be, unless Classic (frosted
-  glass) or Siri (dark, clear glass with a lit edge) is chosen; whether arithmetic with no equals sign has a card, as Spotlight's own calculator answers it too; a path
+  glass) or Siri (dark, clear glass with a lit edge) is chosen; how fast the card opens into its panel and closes again, in five
+  steps, the second unless changed; whether arithmetic with no equals sign has a card, as Spotlight's own calculator answers it too; a path
   to a file, a command for Terminal (off at first), and whether Return types the command from anywhere; and
   Astronomy mode after `@`. Everything else that is mathematics always has its card.
 - **Constants**: g, G and c, each with its value, which may be typed over (g as 10), and a switch; under them,

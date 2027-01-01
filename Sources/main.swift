@@ -93,6 +93,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                                                       reason: "Answering what is typed into Spotlight")
         watcher.onChange = { [weak self] text in self?.update(text) }
         panel.onHover = { [weak self] in self?.expand() }
+        panel.onApproach = { [weak self] in self?.prepare() }
+        panel.onPassed = { [weak self] in self?.detail.unprepare() }
         Copying.shared.text = { [weak self] in self.flatMap { Solver.copy($0.text) } }
         Copying.shared.copied = { [weak self] in self?.remember() }
         Command.report = { Log.note($0) }
@@ -293,6 +295,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if card.activity != nil { ActivityFeed.shared.start() } else { ActivityFeed.shared.stop() }
         shown = text
         pointerAtCard = NSEvent.mouseLocation
+        detail.unprepare()
         panel.show(card, window: geometry.window)
         keys.isOn = true
         watch()
@@ -398,19 +401,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     // the same place, when the panel has shrunk back into it.
     // Return after @ opens it too, wherever the pointer is (byKey).
     func expand(byKey: Bool = false) {
-        // Not while Spotlight is being dragged, or has only just been put down, nor over a list of completions.
-        guard Date().timeIntervalSince(lastMove) > 0.3, completion == nil else { return }
-        // Not for a pointer that has stayed where it was since the card came up or changed, as it
-        // does at each key and when Spotlight opens again on what was typed before: the card came
-        // to the pointer, not the pointer to the card.
-        let pointer = NSEvent.mouseLocation
-        guard byKey || hypot(pointer.x - pointerAtCard.x, pointer.y - pointerAtCard.y) > 2 else { return }
+        guard mayExpand(byKey: byKey) else { return }
         defer { Freeze.done() }
-        guard !detail.isOpen, Freeze.begins(text), let answer = CardText.of(text), answer.activity == nil, let details = Solver.details(text) else { return }
-        // Spotlight as it is now: its list grows and shrinks with what is typed without moving it.
-        let now = watcher.geometry()?.window ?? placement.flatMap { SpotlightWatcher.panel($0)?.rect } ?? spotlight
-        let primary = NSScreen.screens.first?.frame.height ?? 0
-        detail.show(answer, details, from: panel.frame, spotlightBottom: now == .zero ? nil : primary - now.maxY, level: panel.level,
+        guard let (answer, details) = detail.prepared(text) ?? worked() else { return }
+        detail.show(answer, details, for: text, from: panel.frame, spotlightBottom: spotlightBottom, level: panel.level,
                     onCovered: { [weak self] in self?.panel.conceal() },
                     onCollapsed: { [weak self] in
                         guard let self, (SpotlightWatcher.alpha() ?? 0) > 0.5 else { return }
@@ -419,12 +413,43 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if !byKey { detail.left() }
     }
 
+    // The pointer has come onto the card. While it is seen whether it stops there, its panel is made ready, which takes
+    // as long again. Not what is looked up elsewhere, which a pointer only passing has not asked for.
+    private func prepare() {
+        guard mayExpand(byKey: false), detail.prepared(text) == nil else { return }
+        defer { Freeze.done() }
+        guard let (answer, details) = worked(), details.sheets.isEmpty else { return }
+        detail.prepare(text, answer, details, from: panel.frame, spotlightBottom: spotlightBottom, level: panel.level)
+    }
+
+    private func mayExpand(byKey: Bool) -> Bool {
+        // Not while Spotlight is being dragged, or has only just been put down, nor over a list of completions.
+        guard !detail.isOpen, Date().timeIntervalSince(lastMove) > 0.3, completion == nil else { return false }
+        // Not for a pointer that has stayed where it was since the card came up or changed, as it
+        // does at each key and when Spotlight opens again on what was typed before: the card came
+        // to the pointer, not the pointer to the card.
+        let pointer = NSEvent.mouseLocation
+        return byKey || hypot(pointer.x - pointerAtCard.x, pointer.y - pointerAtCard.y) > 2
+    }
+
+    private func worked() -> (answer: CardText, details: Details)? {
+        guard Freeze.begins(text), let answer = CardText.of(text), answer.activity == nil, let details = Solver.details(text) else { return nil }
+        return (answer, details)
+    }
+
+    // Spotlight as it is now: its list grows and shrinks with what is typed without moving it.
+    private var spotlightBottom: CGFloat? {
+        let now = watcher.geometry()?.window ?? placement.flatMap { SpotlightWatcher.panel($0)?.rect } ?? spotlight
+        return now == .zero ? nil : (NSScreen.screens.first?.frame.height ?? 0) - now.maxY
+    }
+
     func hide() {
         astronomyExpandRequested = nil
         keys.isOn = false
         completion = nil
         ActivityFeed.shared.stop()
         panel.hide()
+        detail.unprepare()
         detail.close(animated: true)
         link?.invalidate()
         link = nil

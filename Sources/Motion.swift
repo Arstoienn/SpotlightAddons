@@ -8,48 +8,62 @@ enum Motion {
     // As the Mac is set, in System Settings › Accessibility, asked each time.
     static var reduced: Bool { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
 
-    static let opening: TimeInterval = 0.32
-    static let open = Animation.spring(duration: opening, bounce: 0)
-    static let close = Animation.spring(duration: 0.24, bounce: 0)
+    // What part of their time here opening and closing take, as chosen in the settings; everything belonging to them
+    // keeps to it, so that quick or slow they are the same movement.
+    static var share: Double { Pace.share(Prefs.speed) }
+    static var opening: TimeInterval { 0.32 * share }
+    static var open: Animation { .spring(duration: opening, bounce: 0) }
+    static var close: Animation { .spring(duration: 0.24 * share, bounce: 0) }
     // When it has closed to within a fifth of a point. SwiftUI calls a spring complete at its duration,
     // when this one still has six points to go, and what is put in its place then is seen to jump.
-    static let closed: TimeInterval = 0.4
+    static var closed: TimeInterval { 0.4 * share }
     // A shade under the pointer: there at once, as the pointer is, and gone a little more slowly.
     static func shade(_ on: Bool) -> Animation? { on ? nil : .easeOut(duration: 0.16) }
 }
 
-// Watches the pointer for as long as there is something to decide, and does nothing until it has been (Pace).
+// Watches the pointer for as long as there is something to decide, and does nothing until it has been (Pace). It is looked
+// at from a thread of its own, so that no look is missed while the main one is making the panel ready: with a gap in what
+// was seen, a pointer that turned round in it would seem to have stopped.
 final class Poise {
-    private var timer: Timer?
+    private struct Look { let at: TimeInterval, place: NSPoint, held: Bool }
+    private static let queue = DispatchQueue(label: "Pointer", qos: .userInteractive)
+    private var timer: DispatchSourceTimer?
+    private var watches = 0      // counts each, so that looks still on their way from one that is over go for nothing
     var isWatching: Bool { timer != nil }
 
-    func stop() { timer?.invalidate(); timer = nil }
-    // The run loop keeps the timer whether or not there is anything left for it to tell.
-    deinit { timer?.invalidate() }
+    func stop() { timer?.cancel(); timer = nil; watches += 1 }
+    // The queue keeps the timer whether or not there is anything left for it to tell.
+    deinit { timer?.cancel() }
 
-    // Once the pointer has slowed inside.
-    func whenSlowed(inside: @escaping () -> Bool, _ act: @escaping () -> Void) {
+    // Once the pointer has slowed inside. otherwise: it has gone without.
+    func whenSlowed(inside: @escaping (NSPoint) -> Bool, _ act: @escaping () -> Void, otherwise: @escaping () -> Void = {}) {
         var arrival = Pace.Arrival()
-        watch(act) { arrival.look(RowTargetView.pointer(), inside: inside(), held: NSEvent.pressedMouseButtons != 0, at: $0) }
+        watch(act, otherwise) { arrival.look($0.place, inside: inside($0.place), held: $0.held, at: $0.at) }
     }
 
     // Once the pointer has gone. beyond: how far outside it is. ready: whether what is under way has come to its end,
     // which is waited for.
-    func whenGone(beyond: @escaping () -> CGFloat, ready: @escaping () -> Bool, _ act: @escaping () -> Void) {
-        var departure = Pace.Departure()
-        watch(act) { departure.look(RowTargetView.pointer(), beyond: beyond(), held: NSEvent.pressedMouseButtons != 0, ready: ready(), at: $0) }
+    func whenGone(beyond: @escaping (NSPoint) -> CGFloat, ready: @escaping () -> Bool, _ act: @escaping () -> Void) {
+        var departure = Pace.Departure(share: Motion.share)
+        watch(act, {}) { departure.look($0.place, beyond: beyond($0.place), held: $0.held, ready: ready(), at: $0.at) }
     }
 
-    private func watch(_ act: @escaping () -> Void, _ look: @escaping (TimeInterval) -> Pace.Verdict) {
+    private func watch(_ act: @escaping () -> Void, _ otherwise: @escaping () -> Void, _ decide: @escaping (Look) -> Pace.Verdict) {
         stop()
-        let timer = Timer(timeInterval: 1.0 / 120, repeats: true) { [weak self] timer in
-            // Let go of while it was watching.
-            guard let self else { return timer.invalidate() }
-            let verdict = look(ProcessInfo.processInfo.systemUptime)
+        let mine = watches
+        let take = { [weak self] (look: Look) in
+            guard let self, mine == watches else { return }
+            let verdict = decide(look)
             if verdict != .wait { stop() }
-            if verdict == .act { act() }
+            if verdict == .act { act() } else if verdict == .stop { otherwise() }
         }
-        RunLoop.main.add(timer, forMode: .common)
+        let timer = DispatchSource.makeTimerSource(queue: Poise.queue)
+        timer.schedule(deadline: .now(), repeating: 1.0 / 120, leeway: .milliseconds(1))
+        timer.setEventHandler {
+            let look = Look(at: ProcessInfo.processInfo.systemUptime, place: RowTargetView.pointer(), held: NSEvent.pressedMouseButtons != 0)
+            DispatchQueue.main.async { take(look) }
+        }
+        timer.resume()
         self.timer = timer
     }
 }

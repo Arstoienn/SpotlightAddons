@@ -29,15 +29,55 @@ final class DetailPanel {
     private var turns = 0        // counts each start one way or the other, so that one overtaken does not finish
     var isOpen: Bool { panel != nil }
 
+    // All of it that takes time, made before it is wanted: while the pointer is still coming to a stop on the card.
+    private struct Made {
+        let panel: NSPanel, model: DetailModel
+        let place: Place
+        let room: CGFloat, fitting: CGFloat, least: CGFloat
+    }
+    // What it is made to fit; with any of it changed, it is made again.
+    private struct Place: Equatable { let card: NSRect, foot: CGFloat?, level: NSWindow.Level, pill: Bool }
+    private var ready: (text: String, answer: CardText, details: Details, made: Made)?
+
+    func prepare(_ text: String, _ answer: CardText, _ details: Details, from card: NSRect, spotlightBottom: CGFloat?, level: NSWindow.Level) {
+        guard !isOpen else { return }
+        ready = (text, answer, details, make(answer, details, Place(card: card, foot: spotlightBottom, level: level, pill: Chrome.pill)))
+    }
+    func prepared(_ text: String) -> (answer: CardText, details: Details)? { ready.flatMap { $0.text == text ? ($0.answer, $0.details) : nil } }
+    func unprepare() { ready = nil }
+
     // onCovered: the panel is on screen, drawn, over the card, which can now be put away. Until
     // then both are up, so there is never a frame with neither.
     // spotlightBottom is the bottom edge of Spotlight's panel, in screen coordinates, when it is known.
-    func show(_ answer: CardText, _ details: Details, from card: NSRect, spotlightBottom: CGFloat?, level: NSWindow.Level,
+    // text: what was typed, where it may have been prepared.
+    func show(_ answer: CardText, _ details: Details, for text: String? = nil, from card: NSRect, spotlightBottom: CGFloat?, level: NSWindow.Level,
               onCovered: @escaping () -> Void, onCollapsed: @escaping () -> Void) {
         close(animated: false)
         self.onCollapsed = onCollapsed
+        let place = Place(card: card, foot: spotlightBottom, level: level, pill: Chrome.pill)
+        let made = ready.flatMap { $0.text == text && $0.made.place == place ? $0.made : nil } ?? make(answer, details, place)
+        ready = nil
+        (self.card, foot, room, fitting, least) = (card, spotlightBottom, made.room, made.fitting, made.least)
+        let (panel, model) = (made.panel, made.model)
+        model.contentChanged = { [weak self] in self?.fit(content: $0) }
 
-        let width = card.width
+        let tracker = ExitTracker { [weak self] in self?.left() }
+        tracker.onReturn = { [weak self] in self?.returned() }
+        self.tracker = tracker
+        self.model = model
+        self.panel = panel
+        watchPointer()
+        pinches = PinchForwarder(panel) { [weak self] in self?.glass.contains($0) ?? false }
+        panel.orderFrontRegardless()
+        guard !Motion.reduced else { return appear(panel, model, onCovered) }
+        DispatchQueue.main.async { [weak self] in
+            onCovered()
+            self?.grow()
+        }
+    }
+
+    private func make(_ answer: CardText, _ details: Details, _ place: Place) -> Made {
+        let card = place.card, width = card.width
         let measure = NSHostingView(rootView: DetailContent(answer: answer, d: details, expanded: true).frame(width: width))
         let screen = NSScreen.screens.first { $0.frame.intersects(card) } ?? NSScreen.main
         let room = card.maxY - (screen?.visibleFrame.minY ?? 0) - 24
@@ -46,21 +86,17 @@ final class DetailPanel {
         // within it. Only where Spotlight is hardly taller than its field, which would leave the
         // working a slit, does the panel go on past it, as far as the working or the screen allows.
         // With the card below Spotlight there is nothing under the panel to cover.
-        self.card = card
-        self.room = room
-        fitting = measure.fittingSize.height
+        let fitting = measure.fittingSize.height
         // Tall enough for a drawing to be seen whole, with its title and the buttons under it, once scrolled to.
         // Astronomy's pages are each a drawing, or a list, by itself.
-        foot = spotlightBottom
-        least = answer.isAstronomy || details.chromaticity != nil || details.sheets.contains(where: \.look.isMap) ? 600 : details.graph != nil || details.unitCircle != nil || details.argand != nil || details.diagram != nil || details.circuit != nil || details.bishop != nil ? 460 : 360
-        let (height, onSpotlight) = size(spotlightBottom)
+        let least: CGFloat = answer.isAstronomy || details.chromaticity != nil || details.sheets.contains(where: \.look.isMap) ? 600 : details.graph != nil || details.unitCircle != nil || details.argand != nil || details.diagram != nil || details.circuit != nil || details.bishop != nil ? 460 : 360
+        let (height, onSpotlight) = DetailPanel.size(card, place.foot, room: room, fitting: fitting, least: least)
         let target = NSRect(x: card.minX, y: card.maxY - height, width: width, height: height)
-        // Room round the glass for the shadow drawn by hand.
-        let margin = Chrome.shadowRoom
 
+        // Room round the glass for the shadow drawn by hand.
         let panel = NSPanel(contentRect: target.insetBy(dx: -margin, dy: -margin),
                             styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
-        panel.level = level
+        panel.level = place.level
         panel.backgroundColor = .clear
         panel.appearance = Chrome.appearance
         panel.isOpaque = false
@@ -72,34 +108,23 @@ final class DetailPanel {
         let model = DetailModel(cardHeight: card.height)
         model.height = height
         model.onSpotlight = onSpotlight
-        model.contentChanged = { [weak self] in self?.fit(content: $0) }
         let host = FirstMouseHostingView(rootView: ZStack(alignment: .topLeading) {
             // Above Spotlight: the card, and the gap of 8 points between it and Spotlight's top edge.
             PanelShadow(above: card.height + 8, margin: margin, width: card.width, model: model)
             ExpandingDetail(answer: answer, d: details, model: model).padding(margin)
         })
         panel.contentView = host
-
-        let tracker = ExitTracker { [weak self] in self?.left() }
-        tracker.onReturn = { [weak self] in self?.returned() }
-        self.tracker = tracker
-        self.model = model
-        self.panel = panel
-        watchPointer()
-        pinches = PinchForwarder(panel) { [weak self] in self?.glass.contains($0) ?? false }
         host.layoutSubtreeIfNeeded()
         panel.displayIfNeeded()
-        panel.orderFrontRegardless()
-        guard !Motion.reduced else { return appear(panel, model, onCovered) }
-        DispatchQueue.main.async { [weak self] in
-            onCovered()
-            self?.grow()
-        }
+        return Made(panel: panel, model: model, place: place, room: room, fitting: fitting, least: least)
     }
 
     // How tall it is open, and whether that is down to Spotlight's bottom edge, on which it then lies edge
     // for edge: its own shadow would fall on Spotlight's, darker where they meet and off at the corners.
     private func size(_ spotlightBottom: CGFloat?) -> (height: CGFloat, onSpotlight: Bool) {
+        DetailPanel.size(card, spotlightBottom, room: room, fitting: fitting, least: least)
+    }
+    private static func size(_ card: NSRect, _ spotlightBottom: CGFloat?, room: CGFloat, fitting: CGFloat, least: CGFloat) -> (height: CGFloat, onSpotlight: Bool) {
         guard let spotlightBottom else { return (min(fitting, room), false) }
         let reach = card.maxY - spotlightBottom
         let height = min(max(reach, min(fitting, least)), room)
@@ -131,7 +156,7 @@ final class DetailPanel {
         // Drawn in from under the pointer, it has been left, though no edge was crossed for AppKit to tell of. Not
         // where the pointer was never on it, as when Return opened it.
         if held { left() }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2 * Motion.opening) { [weak self] in
             if let self, mine == resizes, self.panel === panel { fit(height) }
         }
     }
@@ -179,7 +204,7 @@ final class DetailPanel {
         opened = Date()
         model.expanded = true
         model.settled = true
-        NSAnimationContext.runAnimationGroup({ $0.duration = 0.18; panel.animator().alphaValue = 1 }, completionHandler: { [weak self] in
+        NSAnimationContext.runAnimationGroup({ $0.duration = 0.18 * Motion.share; panel.animator().alphaValue = 1 }, completionHandler: { [weak self] in
             // Not if it has been left or closed meanwhile: the card is then what is to be seen.
             if self?.panel === panel, self?.closing == false { onCovered() }
         })
@@ -226,9 +251,8 @@ final class DetailPanel {
     // it was being made ready, before there was an edge to cross.
     func left() {
         guard panel != nil, !closing, !leaving.isWatching else { return }
-        leaving.whenGone(beyond: { [weak self] in
+        leaving.whenGone(beyond: { [weak self] p in
             guard let glass = self?.glass else { return 0 }
-            let p = RowTargetView.pointer()
             return glass.contains(p) ? 0 : max(hypot(max(glass.minX - p.x, p.x - glass.maxX, 0), max(glass.minY - p.y, p.y - glass.maxY, 0)), 0.5)
         }, ready: { [weak self] in self.map { Date().timeIntervalSince($0.opened) > Motion.opening } ?? true }) { [weak self] in self?.collapse() }
     }
@@ -237,11 +261,10 @@ final class DetailPanel {
     // it opens again, and only passing over it does not.
     private func returned() {
         guard closing, !Motion.reduced, !returning.isWatching else { return }
-        returning.whenSlowed(inside: { [weak self] in
+        returning.whenSlowed(inside: { [weak self] pointer in
             guard let self, closing, let model else { return false }
-            let pointer = RowTargetView.pointer()
             return glass.contains(pointer) && pointer.y > glass.maxY - model.cardHeight
-        }) { [weak self] in self?.grow() }
+        }, { [weak self] in self?.grow() })
     }
 
     private func forget() {
@@ -261,7 +284,7 @@ final class DetailPanel {
         forget()
         guard animated else { return panel.orderOut(nil) }
         NSAnimationContext.runAnimationGroup({ context in
-            context.duration = 0.15
+            context.duration = 0.15 * Motion.share
             panel.animator().alphaValue = 0
         }, completionHandler: { panel.orderOut(nil) })
     }
@@ -892,11 +915,11 @@ struct DetailView: View {
             // Closed from further down, the working fades out where it stands and the card fades in at
             // the top, so that what the glass closes on is the card: not the foot of a graph, with the card
             // put in its place all at once at the end.
-            .animation(.easeOut(duration: 0.14)) { $0.opacity(model.handsOver && !model.expanded ? 0 : 1) }
+            .animation(.easeOut(duration: 0.14 * Motion.share)) { $0.opacity(model.handsOver && !model.expanded ? 0 : 1) }
             .overlay(alignment: .top) {
                 if model.handsOver {
                     CardFace(answer: answer).allowsHitTesting(false)
-                        .animation(.easeOut(duration: 0.2)) { $0.opacity(model.expanded ? 0 : 1) }
+                        .animation(.easeOut(duration: 0.2 * Motion.share)) { $0.opacity(model.expanded ? 0 : 1) }
                 }
             }
     }
@@ -931,6 +954,8 @@ struct DetailContent: View {
 
             Spacer(minLength: 14)
             HStack {
+                // Under all that it copies, and in a place of its own: no line of the working is under it.
+                if let written = d.written(notes: answer.notes) { WholeCopy(copy: LineCopy(written)) }
                 Spacer()
                 SettingsButton()
             }
@@ -938,14 +963,15 @@ struct DetailContent: View {
             .padding(.horizontal, 12)
             .padding(.bottom, foot)
         }
-        .onAppear { shown = true }
+        // As it opens, and not as it is made, which is before.
+        .onChange(of: expanded, initial: true) { if expanded { shown = true } }
     }
 
     private var standardWorking: some View {
         let working = d.presentation
         return VStack(alignment: .leading, spacing: 14) {
             // Of what was only looked up there is no working, and what was typed is in the heading already.
-            if !working.steps.isEmpty || d.sheets.isEmpty { section("Working", index: 0, whole: d.written(notes: answer.notes).map { LineCopy($0) }) {
+            if !working.steps.isEmpty || d.sheets.isEmpty { section("Working", index: 0) {
                 CopyRow(copy: LineCopy(d.equation)) {
                     labelled("Input") {
                         MathText(math: d.equation, size: 19)
@@ -1090,8 +1116,8 @@ struct DetailContent: View {
         .padding(.top, 6)   // the working a step apart from the answer above it
     }
 
-    private func section<Content: View>(_ title: String, index: Int, whole: LineCopy? = nil, @ViewBuilder content: () -> Content) -> some View {
-        WorkingSection(title: title, index: index, shown: shown, whole: whole, content: content)
+    private func section<Content: View>(_ title: String, index: Int, @ViewBuilder content: () -> Content) -> some View {
+        WorkingSection(title: title, index: index, shown: shown, content: content)
     }
 
     private func labelled<Content: View>(_ label: String, @ViewBuilder content: () -> Content) -> some View {
@@ -1217,7 +1243,6 @@ private struct WorkingSection<Content: View>: View {
     var title: String?
     var index = 0
     let shown: Bool
-    var whole: LineCopy? = nil   // the whole of the working, copied by the button at the end of its title
     @ViewBuilder let content: Content
 
     var body: some View {
@@ -1228,28 +1253,26 @@ private struct WorkingSection<Content: View>: View {
                     .foregroundStyle(.secondary)
                     .padding(.leading, 16)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .overlay(alignment: .trailing) { if let whole { WholeCopy(copy: whole) } }
-                    .zIndex(1)
             }
             VStack(alignment: .leading, spacing: 0) { content }
                 .frame(maxWidth: .infinity, alignment: .leading)
         }
         .opacity(shown ? 1 : 0)
         .offset(y: shown || Motion.reduced ? 0 : 10)
-        .animation(Motion.reduced ? nil : .spring(duration: 0.36, bounce: 0).delay(0.04 + 0.03 * Double(index)), value: shown)
+        .animation(Motion.reduced ? nil : .spring(duration: 0.36 * Motion.share, bounce: 0).delay((0.04 + 0.03 * Double(index)) * Motion.share), value: shown)
     }
 }
 
-// Copies all of the working at once. A row like any other, so that it is lit, clicked, and copied in the other form by a
-// right-click, and by Return, as they are; its sign in line with theirs.
+// Copies all of the working at once: clicked, copied in the other form by a right-click, and by Return, as a row is. But
+// it is a button at the foot of the panel, as tall as the one at the other end of it, and like that one is underlined under
+// the pointer, and not lit, and fainter as it is pressed.
 private struct WholeCopy: View {
     let copy: LineCopy
     var body: some View {
-        CopyRow(copy: copy, horizontalPadding: 10, verticalPadding: 4, iconRoom: 18) {
+        CopyRow(copy: copy, horizontalPadding: 10, verticalPadding: (SettingsButton.height - 18) / 2, iconRoom: 18, isButton: true) {
             Text("Copy Working").font(.system(size: 12, weight: .medium)).foregroundStyle(.secondary).lineLimit(1)
         }
         .fixedSize()
-        .padding(.trailing, 6)
         .help("Copy the input, every step and the answer")
     }
 }
@@ -1341,14 +1364,10 @@ private struct AstronomyWorkingView: View {
         VStack(alignment: .leading, spacing: 12) {
             let page = self.page ?? pages[min(DetailContent.astronomyPage, pages.count - 1)].page
             if pages.count > 1 {
-                HStack {
-                    PageBar(items: pages, selection: Binding(get: { page }, set: { self.page = $0 }))
-                    Spacer(minLength: 8)
-                    if let written = details.written() { WholeCopy(copy: LineCopy(written)) }
-                }
+                PageBar(items: pages, selection: Binding(get: { page }, set: { self.page = $0 }))
                     .padding(.leading, 12)
                     .opacity(shown ? 1 : 0)
-                    .animation(.easeOut(duration: 0.2).delay(0.04), value: shown)
+                    .animation(.easeOut(duration: 0.2 * Motion.share).delay(0.04 * Motion.share), value: shown)
             }
             VStack(alignment: .leading, spacing: 14) {
                 switch page {
@@ -1546,6 +1565,7 @@ private struct CopyRow<Content: View>: View {
     var horizontalPadding: CGFloat = 16
     var verticalPadding: CGFloat = 10
     var iconRoom: CGFloat? = nil   // how wide a place the copy sign has where it is always shown
+    var isButton = false           // words to be pressed, and no line of the working: underlined, and not lit
     @ViewBuilder let content: Content
     @State private var hovering = false
     @State private var pressed = false
@@ -1554,21 +1574,22 @@ private struct CopyRow<Content: View>: View {
 
     var body: some View {
         HStack(spacing: 8) {
-            content.frame(maxWidth: .infinity, alignment: .leading)
+            content.buttonLine(isButton && hovering).frame(maxWidth: .infinity, alignment: .leading)
             if copy != nil {
                 CopyMark(done: copied)
                 .frame(minWidth: iconRoom)
                 .opacity(iconRoom != nil || hovering || copied ? 1 : 0)
             }
         }
+        .opacity(isButton && pressed ? 0.5 : 1)
         .padding(.horizontal, horizontalPadding)
         .padding(.vertical, verticalPadding)
         .background {
             RoundedRectangle(cornerRadius: Chrome.inner, style: .continuous)   // concentric with the panel's corners
                 .fill(.quaternary)
-                .opacity(hovering && copy != nil ? 1 : 0)
+                .opacity(hovering && copy != nil && !isButton ? 1 : 0)
                 // Darker the moment it is pressed, not once it is let go.
-                .overlay { RoundedRectangle(cornerRadius: Chrome.inner, style: .continuous).fill(Color.primary.opacity(pressed ? 0.1 : 0)) }
+                .overlay { RoundedRectangle(cornerRadius: Chrome.inner, style: .continuous).fill(Color.primary.opacity(pressed && !isButton ? 0.1 : 0)) }
         }
         .overlay {
             if let copy { RowTarget(copy: copy, hovering: $hovering, pressed: $pressed, copied: didCopy) }
@@ -1588,11 +1609,12 @@ private struct CopyRow<Content: View>: View {
 
 // The row's pointer and clicks, taken in AppKit: the panel is never key, where SwiftUI would not
 // see them.
-private struct RowTarget: NSViewRepresentable {
-    let copy: LineCopy
+struct RowTarget: NSViewRepresentable {
+    let copy: LineCopy?
     @Binding var hovering: Bool
     @Binding var pressed: Bool
-    let copied: () -> Void
+    var copied: () -> Void = {}
+    var action: (() -> Void)? = nil   // what a click does, where it is not to copy
 
     func makeNSView(context: Context) -> RowTargetView { RowTargetView() }
     func updateNSView(_ view: RowTargetView, context: Context) {
@@ -1600,6 +1622,7 @@ private struct RowTarget: NSViewRepresentable {
         view.onHover = { hovering = $0 }
         view.onPress = { if pressed != $0 { pressed = $0 } }
         view.copied = copied
+        view.action = action
     }
 }
 
@@ -1608,6 +1631,7 @@ final class RowTargetView: NSView {
     var onHover: (Bool) -> Void = { _ in }
     var onPress: (Bool) -> Void = { _ in }
     var copied: () -> Void = {}
+    var action: (() -> Void)?
     private(set) var inside = false
     private var watching: NSObjectProtocol?
     // Where the pointer is on the screen: the real one, or a test's.
@@ -1670,7 +1694,8 @@ final class RowTargetView: NSView {
     override func mouseDragged(with event: NSEvent) { onPress(bounds.contains(convert(event.locationInWindow, from: nil))) }
     override func mouseUp(with event: NSEvent) {
         onPress(false)
-        if bounds.contains(convert(event.locationInWindow, from: nil)) { put(asLatex: Prefs.copyLatex) }
+        guard bounds.contains(convert(event.locationInWindow, from: nil)) else { return }
+        if let action { action() } else { put(asLatex: Prefs.copyLatex) }
     }
 
     override func menu(for event: NSEvent) -> NSMenu? {

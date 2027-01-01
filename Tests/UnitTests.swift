@@ -229,6 +229,14 @@ func paceTests() {
     workingCheck(running.map { $0 > 0.25 && $0 < 0.35 } == true, "a pointer gone for good in a hurry closed the panel at \(running ?? -1) s")
     workingCheck(leaves(from: 598, [(0.05, 120), (0.15, 0), (0.05, -120), (0.5, 0)]) == nil, "a pointer that slipped over the edge and back closed the panel")
     workingCheck(leaves(from: 590, [(1, 400)], held: true) == nil, "a drawing dragged past the edge closed the panel")
+    // The speed chosen in the settings: a quarter is the usual time, and faster is always shorter.
+    let shares = [0, 0.25, 0.5, 0.75, 1].map { Pace.share($0) }
+    workingCheck(zip(shares, shares.dropFirst()).allSatisfy { $0 > $1 } && abs(shares[1] - 1) < 0.01 && Pace.share(9) == shares[4] && Pace.share(-9) == shares[0], "the speeds of opening are \(shares)")
+    func closes(_ share: Double) -> Double? {
+        var departure = Pace.Departure(share: share)
+        return (1...120).map { Double($0) / 120 }.first { departure.look(CGPoint(x: 700, y: 0), beyond: 100, held: false, ready: true, at: $0) == .act }
+    }
+    workingCheck((closes(0.45) ?? 1) < 0.11 && (closes(1) ?? 0) > 0.15, "a pointer gone closed the panel at \(closes(0.45) ?? -1) s fast and \(closes(1) ?? -1) s as usual")
     // Thrown to and fro as a hand does it, slowing to nothing at each turn: from the middle of the card to a place well above it.
     func turning(_ times: Double, _ look: (CGPoint, Bool, Double) -> Pace.Verdict) -> Double? {
         for i in 0..<480 {

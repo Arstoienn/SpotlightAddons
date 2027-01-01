@@ -40,7 +40,7 @@ final class SettingsPages: NSTabViewController {
     private static let pages: [(id: String, title: String, symbol: String, height: CGFloat, view: AnyView)] = [
         ("general", "General", "gearshape", 660, AnyView(GeneralSettings())),
         ("answers", "Answers", "equal.square", 600, AnyView(AnswersSettings())),
-        ("cards", "Cards", "rectangle.stack", 616, AnyView(CardsSettings())),
+        ("cards", "Cards", "rectangle.stack", 676, AnyView(CardsSettings())),
         ("constants", "Constants", "atom", 450, AnyView(ConstantsSettings())),
     ]
 
@@ -109,6 +109,10 @@ enum Prefs {
     }
     static var look: Look { UserDefaults.standard.string(forKey: "look").flatMap(Look.init) ?? .automatic }
 
+    // How fast the card opens into its panel and closes again, from 0 to 1 (Pace.share).
+    static let usualSpeed = 0.25
+    static var speed: Double { UserDefaults.standard.object(forKey: "speed") as? Double ?? usualSpeed }
+
     static var returnCopies: Bool { flag("returnCopies", true) }
     static var copyLatex: Bool { flag("copyLatex", true) }   // a click on a line of the panel copies its LaTeX
     static var log: Bool { flag("log", false) }
@@ -131,7 +135,7 @@ enum Prefs {
 
 // What is kept, and what it was before anything was chosen.
 private let defaultSettings: [String: Any] = [
-    "degrees": false, "figures": 6, "exact": true, "decimalFirst": true, "arithmetic": true, "paths": true, "commands": false, "commandReturn": true, "astronomy": true, "look": Prefs.Look.automatic.rawValue,
+    "degrees": false, "figures": 6, "exact": true, "decimalFirst": true, "arithmetic": true, "paths": true, "commands": false, "commandReturn": true, "astronomy": true, "look": Prefs.Look.automatic.rawValue, "speed": Prefs.usualSpeed,
     "basePrefix": false, "constant.g": true, "constant.G": true,
     "constant.c": true, "precise": false, "constantValue.g": 0.0, "constantValue.G": 0.0, "constantValue.c": 0.0, "copyAsShown": false, "copyLatex": true, "returnCopies": true, "log": false, "welcome": true, "checkForUpdates": true,
 ]
@@ -467,6 +471,7 @@ struct CardsSettings: View {
     @AppStorage("commandReturn") private var commandReturn = true
     @AppStorage("astronomy") private var astronomy = true
     @AppStorage("look") private var look = Prefs.Look.automatic
+    @AppStorage("speed") private var speed = Prefs.usualSpeed
 
     var body: some View {
         Form {
@@ -477,6 +482,13 @@ struct CardsSettings: View {
                     RowLabel(title: "Appearance", detail: look.detail)
                 }
                 .pickerStyle(.segmented)
+                Slider(value: tapped($speed), in: 0...1, step: 0.25) {
+                    RowLabel(title: "Speed of opening and closing", detail: "From the card to its working, and back.")
+                } minimumValueLabel: {
+                    Text("Slow").font(.callout).foregroundStyle(.secondary)
+                } maximumValueLabel: {
+                    Text("Fast").font(.callout).foregroundStyle(.secondary)
+                }
             }
             Section {
                 Switch(title: "Arithmetic", typed: "12*3+4", detail: "Spotlight's own calculator answers this as well. When off, only Spotlight's answer is shown.", isOn: $arithmetic)
@@ -690,20 +702,33 @@ private struct AddConstantRow: View {
     }
 }
 
+extension View {
+    // The line under a button's words while the pointer is on it. Drawn whole, and clear of the letters: the one that text
+    // has of its own is broken at each that goes below it, and under Copy Working stops short of the g.
+    func buttonLine(_ on: Bool) -> some View {
+        overlay(alignment: .bottom) { Rectangle().fill(.secondary).frame(height: 1).offset(y: 1).opacity(on ? 1 : 0) }
+    }
+}
+
 // The gear at the foot of the panel.
 struct SettingsButton: View {
     static let height: CGFloat = 27
     static var open: () -> Void = {}
+    @State private var hovering = false
+    @State private var pressed = false
 
     var body: some View {
         HStack(spacing: 5) {
             Image(systemName: "gearshape").font(.system(size: 12, weight: .medium))
-            Text("Preferences").font(.system(size: 12, weight: .medium))
+            Text("Preferences").font(.system(size: 12, weight: .medium)).buttonLine(hovering)
         }
         .foregroundStyle(.secondary)
         .padding(.horizontal, 10)
         .frame(height: SettingsButton.height)
         .contentShape(Rectangle())
-        .overlay(ClickTarget { SettingsButton.open() })
+        .opacity(pressed ? 0.5 : 1)
+        .animation(Motion.shade(hovering), value: hovering)
+        .animation(Motion.shade(pressed), value: pressed)
+        .overlay(RowTarget(copy: nil, hovering: $hovering, pressed: $pressed, action: { SettingsButton.open() }))
     }
 }

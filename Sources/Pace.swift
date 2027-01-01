@@ -8,7 +8,7 @@ import Foundation
 struct Pace {
     static let slow: CGFloat = 250          // points a second; one crossing the card on its way does over a thousand
     static let steady: CGFloat = 1200       // points a second, each second; one turning round once a second does over three thousand
-    static let span: TimeInterval = 0.04    // the last of these is compared with the one before it
+    static let span: TimeInterval = 0.03    // the last of these is compared with the one before it
     private var trail: [(at: TimeInterval, place: CGPoint)] = []
 
     mutating func forget() { trail = [] }
@@ -31,6 +31,10 @@ struct Pace {
         let (a, b) = (trail[next - 1], trail[next]), part = (time - a.at) / (b.at - a.at)
         return CGPoint(x: a.place.x + (b.place.x - a.place.x) * part, y: a.place.y + (b.place.y - a.place.y) * part)
     }
+
+    // What part of its usual time a movement takes, for a speed chosen from 0, slow, to 1, fast: each step of a quarter
+    // makes it a third shorter. A quarter is the usual time itself.
+    static func share(_ speed: Double) -> Double { 1.5 * pow(0.2, min(max(speed, 0), 1)) }
 
     enum Verdict { case wait, act, stop }
 
@@ -59,8 +63,12 @@ struct Pace {
         static let grace: TimeInterval = 0.25    // for one so near
         static let brief: TimeInterval = 0.16    // for one further out that has slowed
         static let long: TimeInterval = 0.3      // for one still in a hurry
+        private let share: Double                // of these, where closing is to be quicker or slower
         private var pace = Pace()
         private var left: TimeInterval?, back: TimeInterval?
+
+        // Never under half: one out and back in less has hardly been anywhere.
+        init(share: Double = 1) { self.share = max(share, 0.5) }
 
         // beyond: how far it is outside, 0 on the panel. ready: whether what is under way has come to its end.
         mutating func look(_ place: CGPoint, beyond: CGFloat, held: Bool, ready: Bool, at now: TimeInterval) -> Verdict {
@@ -75,7 +83,7 @@ struct Pace {
             let since = left ?? now
             left = since
             let wait = beyond <= Departure.slip ? Departure.grace : settled ? Departure.brief : Departure.long
-            return ready && now - since >= wait ? .act : .wait
+            return ready && now - since >= wait * share ? .act : .wait
         }
     }
 }
