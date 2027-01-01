@@ -101,16 +101,18 @@ final class ResultPanel {
     }
 
     // Out of sight while the detail panel, which starts as an exact copy of the card, is over it;
-    // back as the panel, shrunk into it, fades from over it.
-    func conceal() { fade(to: 0, over: 0) }
-    func reveal() { if isVisible { fade(to: 1, over: Motion.reduced ? 0 : Motion.handover) } }
-    // Through the animator even at once, so that a fade under way is overtaken and does not finish after it.
-    private func fade(to alpha: CGFloat, over duration: TimeInterval) {
-        NSAnimationContext.runAnimationGroup { context in
-            context.duration = duration
-            context.timingFunction = CAMediaTimingFunction(name: .linear)
-            panel.animator().alphaValue = alpha
-        }
+    // back in the place of the panel, shrunk into it, in one step.
+    func conceal() { setSeen(false) }
+    func reveal() {
+        guard isVisible else { return }
+        setSeen(true)
+        // The pointer may have come back to it already, while the panel was still over it.
+        if panel.frame.contains(RowTargetView.pointer()) { (panel.contentView as? ClickView)?.watch() }
+    }
+    // Through the animator too, so that a fade under way is overtaken and does not finish after it.
+    private func setSeen(_ on: Bool) {
+        NSAnimationContext.runAnimationGroup { $0.duration = 0; panel.animator().alphaValue = on ? 1 : 0 }
+        panel.alphaValue = on ? 1 : 0
     }
 
     // Spotlight is being dragged: the card steps aside rather than trail behind it, and comes back
@@ -134,39 +136,24 @@ final class ResultPanel {
     }
 }
 
-// Notices the pointer coming to rest on the card, even though the card is never key. A pointer
-// passing over it, or arriving with a button held (dragging Spotlight, say), opens nothing. Nor
-// does one that has not moved: a card that comes up under a pointer left where it was, as it
-// does at every key while typing, is not the pointer brought to it. Moved on the card, it opens.
+// Notices the pointer slowing on the card (Pace), even though the card is never key. A pointer
+// passing over it in a hurry, however often, or arriving with a button held (dragging Spotlight, say), opens
+// nothing. Nor does one that has not moved: a card that comes up under a pointer left where it was,
+// as it does at every key while typing, is not the pointer brought to it. Moved on the card, it opens.
 private final class ClickView: NSView {
     var onEnter: () -> Void = {}
-    private var pending: DispatchWorkItem?
+    private let poise = Poise()
 
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
-    override func mouseEntered(with event: NSEvent) {
-        pending?.cancel()
-        guard NSEvent.pressedMouseButtons == 0 else { return }
-        let work = DispatchWorkItem { [weak self] in
-            // Done with, so that the pointer moved on again tries again.
-            self?.pending = nil
-            guard let self, NSEvent.pressedMouseButtons == 0,
-                  window?.frame.contains(NSEvent.mouseLocation) == true else { return }
-            onEnter()
-        }
-        pending = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.12, execute: work)
+    func watch() {
+        guard !poise.isWatching else { return }
+        poise.whenSlowed(inside: { [weak self] in self?.window?.frame.contains(RowTargetView.pointer()) == true }) { [weak self] in self?.onEnter() }
     }
 
-    override func mouseMoved(with event: NSEvent) {
-        guard pending == nil else { return }
-        mouseEntered(with: event)
-    }
-
-    override func mouseExited(with event: NSEvent) {
-        pending?.cancel()
-        pending = nil
-    }
+    override func mouseEntered(with event: NSEvent) { watch() }
+    override func mouseMoved(with event: NSEvent) { watch() }
+    override func mouseExited(with event: NSEvent) { poise.stop() }
 
     override func updateTrackingAreas() {
         super.updateTrackingAreas()

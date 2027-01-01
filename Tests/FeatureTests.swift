@@ -183,15 +183,100 @@ func featureTests() {
     // Lines of best fit.
     card("fit (1,2), (2,4), (3,6)", "y = 2x", "R² = 1 · 3 points")
     card("(1,3) (2,5) (3,7)", "y = 2x + 1")
-    card("fit [1,2,3,4],[2.1,3.9,6.2,7.8]", "y = 1.94x + 0.15", "R² = 0.9957 · 4 points")
+    card("fit [1,2,3,4],[2.1,3.9,6.2,7.8]", "y = 1.94x + 0.15", "R² = 0.9957 · exact fit: cubic")
     card("fit 1 2.1 2 3.9 3 6.2 4 7.8", "y = 1.94x + 0.15")
     card("line of best fit: (0,1),(1,-1)", "y = −2x + 1")
     card("fit (1,2),(1,3)", "Undefined")
     let fit = Solver.details("fit (1,2.1),(2,3.9),(3,6.2),(4,7.8)")
-    workingCheck(fit?.graph?.points.count == 4 && fit?.graph?.curves.count == 1, "the points and the line were not drawn")
+    workingCheck(fit?.graph?.points.count == 4 && fit?.graph?.curves.count == 2, "the points, the line and the exact curve were not drawn")
     workingCheck(fit?.solutions.map(\.plain).contains("Gradient: 1.94 ± 0.09") == true, "the gradient's uncertainty: \(fit?.solutions.map(\.plain) ?? [])")
     workingCheck(Solver.solve("linreg([1,2,3],[3,5,7])")?.exact == "y = 2x + 1" && Solver.details("linreg([1,2,3],[3,5,7])")?.graph != nil, "linreg changed, or is not drawn")
-    for typed in ["(1,2)", "(1,2),(3,4)", "fit 1 2 3", "fit", "fitness 2024", "fit for 2 people"] { none(typed, "Finding a line of best fit") }
+    // Tables, as Spotlight runs their lines together.
+    for table in ["x\ty 1\t3 2\t5 3\t6 4\t9 5\t12", "x\ty\n1\t3\n2\t5\n3\t6\n4\t9\n5\t12", "x\t1\t2\t3\t4\t5 y\t3\t5\t6\t9\t12", "x y 1 3 2 5 3 6 4 9 5 12", "x 1 2 3 4 5 y 3 5 6 9 12",
+                  "x,y 1,3 2,5 3,6 4,9 5,12", "y\tx 3\t1 5\t2 6\t3 9\t4 12\t5", "fit x\ty 1\t3 2\t5 3\t6 4\t9 5\t12", "t / s v / m 1 3 2 5 3 6 4 9 5 12"] { card(table, "y = 2.2x + 0.4", "R² = 0.9680 · exact fit: quartic") }
+    card("exact fit x\ty 0\t1 1\t2 2\t4", "y = 2^x")
+    let named = Solver.details("Time (s)\tDistance (m) 0\t0 1\t4.9 2\t19.6 3\t44.1")
+    workingCheck(named?.graph?.titles?.x == "Time (s)" && named?.graph?.titles?.y == "Distance (m)", "the headings of a table do not name the axes")
+    for typed in ["x y 1 2 3", "x 1 2 3 y 4 5", "x y 1 2 3 4", "team score 1 2 3 4 5 6", "x\ty"] { none(typed, "Finding a line of best fit") }
+    // A base written beneath its logarithm.
+    for typed in ["log_2(8)", "log₂(8)", "log_2 8", "log₂ 8", "log_{2}(8)"] { card(typed, "= 3") }
+    card("3log₁₀ x + 5, x=100", "= 11")
+    for (typed, value) in [("3log(8,2)", "= 9"), ("2max(3,4)", "= 8"), ("2gcd(12,18)", "= 12"), ("2comb(5,2)", "= 20")] { card(typed, value) }
+
+    // Long lists that are nothing at last, which once took twice as long for each thing added and never came to an end.
+    let endlessFit = "fit 3,2,3912,2,93,94,1284,1284,8124,3479345,20384,912481,41894,3982198347,4,238947,23,843284,834,834,834,384,83,128317,23,9358,7129837,4"
+    for typed in [endlessFit + ",", endlessFit + ",(", endlessFit + " x", "fit " + String(repeating: "(1284,3479345),", count: 30) + "(3,", "x\ty " + String(repeating: "20384\t912481 ", count: 30) + "z",
+                  String(repeating: "9154 m ", count: 60) + ",", String(repeating: "12 h 7 m ", count: 40) + "!", "(n(n-1)(n-2))/1e39!*(2x)^3, n=1/3"] {
+        let start = Date()
+        _ = Solver.solve(typed)
+        workingCheck(Date().timeIntervalSince(start) < 1, "\(typed.prefix(24))… took \(Date().timeIntervalSince(start)) s")
+    }
+
+    // A curve of many waves turns and crosses the axis thousands of times. Its card and working took 0.6 s and more, and a
+    // tenth of that when each search stops where it can change nothing, and the roots are looked for once.
+    for typed in ["sin 212x", "tan 212x", "x sin(212x)"] {
+        let start = Date()
+        _ = (Solver.solve(typed), Solver.details(typed))
+        workingCheck(Date().timeIntervalSince(start) < 0.5, "\(typed) took \(Date().timeIntervalSince(start)) s")
+    }
+    // The roots kept are those of the equation asked about, and of no other.
+    let (first, other) = (Solver.details("sin(212x)=0.5")?.roots, Solver.details("sin(211x)=0.5")?.roots)
+    workingCheck(first != nil && first != other && first == Solver.details("sin(212x)=0.5")?.roots && Solver.details("sin(212x°)=0.5")?.roots != first, "the roots of one equation were given for another")
+
+    // Stopped the app, as it is built for release (Expr.total).
+    for typed in ["1-sinx", "sin2x+cos2x-1", "sin(x)^2+cos(x)", "cos(x)-sin(x)^2", "sin(3x)-cos(x)+1"] { workingCheck(Solver.details(typed)?.graph != nil, "\(typed) is not drawn") }
+    // Several formulas pasted together.
+    let density = #"$$f(x)=\frac{1}{5.19\,x\sqrt{2\pi}}\exp\!\left(-\frac{(\ln x-7.75)^2}{2(5.19)^2}\right)$$"#
+    let pasted = #"$$\ln X \sim \mathcal{N}(\mu,\sigma^2), \qquad \mu \approx 7.75,\quad \sigma \approx 5.19$$ "# + density
+    workingCheck(Solver.details(pasted)?.graph != nil && Solver.solve(pasted) == Solver.solve(density) && Solver.answer(pasted)?.notes.contains("Only formula 2 of 2 is answered") == true, "of two formulas pasted, the one with an answer is not given it")
+    card(#"$$f(x)=x^2+1$$ $$f(3)$$"#, "f(3) = 10")
+
+    // Casts, by the rules of C.
+    for (typed, value) in [("(int) 7/2", "= 3"), ("(int)7/2", "= 3"), ("(int)(7/2)", "= 3"), ("(int) 7.9/2.0", "= 3.5"), ("(int)(7.9/2.0)", "= 3"), ("(float) 7/2", "= 3.5"), ("(double)7/2", "= 3.5"),
+                           ("(double)(7/2)", "= 3"), ("(int) -7/2", "= −3"), ("(int) 3.99", "= 3"), ("(int)-3.99", "= −3"), ("int x = (int) 7/2;", "= 3"), ("(int) 7 % 4", "= 3"), ("(int) sqrt(10)", "= 3"),
+                           ("(long) 3000000000/7", "= 428571428"), ("(int) 7/0", "Undefined"), ("(int) 3000000000", "Undefined"), ("int(7/2)", "= 3"), ("int(-7/2)", "= −3"), ("float(7/2)", "= 7/2"), ("(double) 7/3", "≈ 2.33333")] { card(typed, value) }
+    card("(int) 7/2", "= 3", "As in C, an int: 7/2 = 3.5 is cut to 3")
+    // The least whole number has no opposite, and stopped the app when it was asked for.
+    for typed in ["(long) -(-9223372036854775807-1)", "(long) abs(-9223372036854775807-1)", "(long)(-9223372036854775807-1)/-1", "(long)(-9223372036854775807-1)%-1",
+                  "(int) 1 * -((int)(-2147483647-1))", "(float) 1e39", "(int)(float) 1e39"] { card(typed, "Undefined") }
+    card("(long)(-9223372036854775807-1)", "= −9223372036854775808")
+    card("(int) -2147483648", "= −2147483648")
+    workingCheck(Solver.copy("(double) 123456.789") == "123456.789" && Solver.copy("(float) 0.1") == "0.1" && Solver.copy("(int) -7/2") == "-3", "a cast is copied short: \(Solver.copy("(double) 123456.789") ?? "")")
+    for typed in ["(int) x/2", "(int)", "(integer) 7/2", "(float)"] { none(typed, "Casting to a type") }
+
+    // The simplest curve through every point, of whatever kind.
+    card("fit (1,1),(2,4),(3,9),(4,16)", "y = 5x − 5", "R² = 0.9690 · exact fit: y = x²")
+    card("fit (1,2),(2,4),(3,8)", "y = 3x − 1.33333", "R² = 0.9643 · exact fit: y = 2^x")
+    card("exact fit (1,2),(2,4),(3,8)", "y = 2^x", "The simplest curve through all 3 points: exponential")
+    card("absolute fit (1,2),(2,4)", "y = 2x", "The simplest curve through both points: linear")
+    card("exact fit (0,100),(5730,50),(11460,25)", "y = 100·(1/2)^(x/5730)")
+    card("exact fit (1,3),(2,5),(3,9),(4,17)", "y = 2^x + 1")
+    card("exact fit (0,20),(1,60),(2,80),(3,90)", "y = −80·(1/2)^x + 100")
+    card("exact fit (1,1),(4,2),(9,3)", "y = √x")
+    card("exact fit (-2,0.25),(3,256),(5,4096)", "y = 4·4^x")
+    card("exact fit (2,3),(8,6),(18,9)", "y = 3√(x/2)")
+    card("exact fit (1,12),(2,6),(3,4)", "y = 12/x")
+    card("exact fit (1,3),(2,2),(4,1.5)", "y = 2/x + 1")
+    card("exact fit (1,5),(10,8),(100,11)", "y = 3log₁₀ x + 5")
+    card("exact fit (3,0),(6,1),(12,2)", "y = log₂(x/3)")
+    card("exact fit (-2,-8),(-1,-1),(0,0),(1,1),(2,8)", "y = x³", "The simplest curve through all 5 points: cubic")
+    card("exact fit (0,1),(1,2),(2,4),(3,9)", "y = x³/3 − x²/2 + 7x/6 + 1")
+    card("exact fit (1,2),(1,3),(2,5)", "No exact fit", "Two points share x = 1, so no function passes through both.")
+    for (points, kind) in [([(0, 3), (1, 6), (2, 12), (5, 96)], "exponential"), ([(1, 2.1), (2, 3.9), (3, 6.2), (4, 7.8), (5, 10.4), (6, 11.7)], "quintic"), ([(-3, 9.5), (0.5, 0.75), (1, 1.5), (4, 16.5)], "quadratic")] as [([(Double, Double)], String)] {
+        let fit = ExactFit.of(points.map(\.0), points.map(\.1))
+        workingCheck(fit?.kind == kind && points.allSatisfy { abs(fit!.value($0.0) - $0.1) < 1e-9 }, "the exact fit is \(fit?.kind ?? "none"), not \(kind), or misses a point")
+    }
+    for typed in ["(1,2)", "(1,2),(3,4)", "fit 1 2 3", "fit", "exact fit", "exact fit for 2 people", "fitness 2024", "fit for 2 people"] { none(typed, "Finding a line of best fit") }
+
+    // Asked for, and its values not all there yet: what is wanting is said.
+    for (typed, wanted) in [("fit 292,3912,31289841237", "A y value is required for x = 31289841237."), ("fit 1 2 3", "A y value is required for x = 3."), ("fit 292,", "A y value is required for x = 292."),
+                            ("fit 292,3912", "At least two points are required."), ("fit (1,2)", "At least two points are required."), ("fit (1,2),(3", "A y value is required for x = 3."),
+                            ("fit (1,2),(3,4),(-5,", "A y value is required for x = −5."), ("exact fit 1,2,3,4,5", "A y value is required for x = 5."), ("fit [1,2,3]", "The y values are required."),
+                            ("fit [1,2,3],[4,5]", "A y value is required for x = 3."), ("fit [1,2],[4,5,6]", "An x value is required for y = 6."), ("fit [1,2,3],[4", "3 x values and 1 y value are given; as many of each are required."), ("fit [1,2,3,4],[5,6", "4 x values and 2 y values are given; as many of each are required."),
+                            ("fit x y 1 2 3", "A y value is required for x = 3."), ("line of best fit: 1,2,3", "A y value is required for x = 3.")] { card(typed, "Insufficient information", wanted) }
+    // A comma, a sign or a bracket typed after points enough is the next one begun, and the line stays.
+    for typed in ["fit 1,2,3,4", "fit 1,2,3,4,", "fit 1,2,3,4, -", "fit (1,2),(3,4", "fit (1,2),(3,4),", "fit (1,2),(3,4),(", "fit (1,2),(3,4),(-", "fit [1,3],[2,4", "fit [1,3],[2,4,"] { card(typed, "y = x + 1") }
+    for typed in ["fit 292", "fit 2024", "regression 2024", "fit (", "fit [", "fit 1,2,x", "fit 1 bed 2 bath", "fit 1,,2,3", "fit (1,2),(3,4),5", "x y 1 2 3", "(1,2),(3,4),(5"] { none(typed, "Finding what is wanting") }
 
     // Exact answers, and methods that hold for a whole kind of question rather than for one: each of these is of
     // a kind the questions made up at random (./test.sh --fuzz) once found wrong, silent or only approximate.
@@ -462,12 +547,69 @@ func featureTests() {
         workingCheck(g?.curves.first?.label.plain == curve && p.map { abs($0.x - x) < 1e-12 && abs($0.y - y) < 1e-12 } == true && g?.frame.map { $0.x.contains(x) && $0.y.contains(y) } == true, "\(typed) is not on its curve")
         if let g, let p, case .function(let f) = g.curves[0].shape { workingCheck(abs(f(p.x) - p.y) < 1e-12, "the point of \(typed) is off the curve drawn") }
     }
+    // One function of another has the curve of the whole of it, with the point at the number inside.
+    for (typed, curve, x, y) in [("2sintan(2(2))", "y = 2sin(tan(x))", 4.0, 2 * sin(tan(4.0))), ("sin(tan(4))", "y = sin(tan(x))", 4, sin(tan(4.0))), ("tan(sin(30°))", "y = tan(sin(x°))", 30, tan(0.5)), ("sin(atan(3/4))", "y = sin(atan(x))", 0.75, 0.6)] {
+        let g = Solver.details(typed)?.graph, p = g?.points.first
+        workingCheck(g?.curves.first?.label.plain == curve && p.map { abs($0.x - x) < 1e-9 && abs($0.y - y) < 1e-9 } == true && g?.frame.map { $0.x.contains(x) && $0.y.contains(y) } == true, "\(typed) is not on its curve: \(g?.curves.first?.label.plain ?? "no graph")")
+    }
+
+    // The inverse functions of what no real angle has: complex, by the principal logarithm. What is real stays as it was.
+    for (typed, value) in [("sin^-1(2)", "≈ 1.5708 − 1.31696i"), ("arcsin(-2)", "≈ −1.5708 + 1.31696i"), ("acos(2)", "≈ 1.31696i"), ("acos(-2)", "≈ 3.14159 − 1.31696i"), ("asin(2i)", "≈ 1.44364i"), ("atan(2i)", "≈ 1.5708 + 0.549306i"),
+                           ("asin(1+i)", "≈ 0.666239 + 1.06128i"), ("acos(3-4i)", "≈ 0.936812 + 2.30551i"), ("asin(2)+1", "≈ 2.5708 − 1.31696i"), ("sin(asin(2))", "= 2"), ("sin^-1(1/2)", "= π/6"), ("asin(1)", "= π/2"), ("acos(-1)", "= π")] { card(typed, value) }
+    // Of numbers whose square is beyond what can be held, and the steps with them: −z is not lost where iz and the root all but cancel.
+    for (typed, value) in [("asin(1e10)", "≈ 1.5708 − 23.719i"), ("asin(1e155)", "≈ 1.5708 − 357.594i"), ("asin(-1e200)", "≈ −1.5708 + 461.21i"), ("acos(1e155)", "≈ 357.594i"), ("asin(1e308)", "≈ 1.5708 − 709.889i")] { card(typed, value) }
+    for typed in ["asin(2)", "asin(-2)", "asin(1e10)", "asin(-1e10)", "asin(-1e13)", "asin(1e155)", "asin(-1e200)", "acos(-1e155)"] {
+        let said = (Solver.details(typed)?.steps ?? []).map { $0.math?.plain ?? "" }.joined(separator: " | ")
+        workingCheck(!said.isEmpty && !said.contains("∞") && !said.contains("ln 0") && !said.contains("nan") && !said.contains("(0)"), "\(typed): \(said)")
+    }
+    workingCheck(Solver.details("sin^-1(1/2)")?.unitCircle != nil, "sin^-1(1/2) has lost its circle")
+    workingCheck(Solver.solve("atan(i)")?.exact != "= 0" && ComplexValue.evaluate(.call("atan", .index("i"))) == nil, "the arctangent of i has a value")
+    for z in [Complex(2), Complex(-3), Complex(0.5, 2), Complex(-1.5, -0.3), Complex(40, 30), Complex(-1e5, 1e5)] {
+        for (name, back, value) in [("asin", "sin", Complex.asin(z)), ("acos", "cos", Complex.acos(z)), ("atan", "tan", Complex.atan(z))] where abs(value.im) < 15 {
+            let again = back == "sin" ? Complex(sin(value.re) * cosh(value.im), cos(value.re) * sinh(value.im)) : back == "cos" ? Complex(cos(value.re) * cosh(value.im), -sin(value.re) * sinh(value.im))
+                : Complex(sin(value.re) * cosh(value.im), cos(value.re) * sinh(value.im)) / Complex(cos(value.re) * cosh(value.im), -sin(value.re) * sinh(value.im))
+            workingCheck((again - z).modulus < (name == "atan" ? 1e-4 : 1e-9) * max(1, z.modulus * (name == "atan" ? z.modulus : 1)), "\(back) of \(name) \(z) is \(again)")
+        }
+    }
+
+    // A curve that goes up and down without end: each frame of it followed every one, a hundred and twenty thousand points.
+    for inside in [4.0, 1] {
+        var asked = 0
+        let f = { (x: Double) -> Double in asked += 1; return 2 * sin(tan(inside * x)) }
+        let branches = Trace.branches(f, -3...3, -1.5...1.5, samples: 960), points = branches.flatMap(\.points)
+        workingCheck(asked < 30_000 && points.count < 15_000, "2sin(tan \(inside)x) was asked for \(asked) values and has \(points.count) points")
+        workingCheck(abs(points.filter { $0.x < 0 }.count - points.filter { $0.x > 0 }.count) < points.count / 20 && points.contains { $0.y > 1.49 } && points.contains { $0.y < -1.49 }, "2sin(tan \(inside)x) is not drawn alike on both sides")
+        _ = Shading.of(f, -12...12, -6...6, width: 640)
+        workingCheck(asked < 400_000, "2sin(tan \(inside)x) is shaded from \(asked) values")
+    }
+
+    // The whole of a working, as it is copied.
+    let whole = Solver.details("x^2-5x+6=0")?.written(notes: ["A note"])
+    workingCheck(whole?.markdown.hasPrefix("**Input**\n\n$$x^{2} - 5x + 6 = 0$$\n\nA note\n\n**1. ") == true && whole?.markdown.hasSuffix("**Solutions**\n\n$$x = 2$$\n\n$$x = 3$$") == true, "the working is copied as \(whole?.markdown ?? "nothing")")
+    workingCheck(whole?.text.hasPrefix("Input\nx² − 5x + 6 = 0\nA note\n\n1. ") == true && whole?.text.hasSuffix("Solutions\nx = 2\nx = 3") == true, "the working is copied as text as \(whole?.text ?? "nothing")")
+    workingCheck(Solver.details("fit 1,2,3")?.written()?.markdown.contains("\n\nInsufficient information\n\n") == true, "words are copied as mathematics")
+    workingCheck(Solver.details("a and b")?.written()?.markdown.contains("| a | b |") == true, "a truth table is not copied as one")
+    for (math, latex) in [("x = 1 gives 6", "x = 1\\text{ gives }6"), ("x = 2 or x = 3", "x = 2\\text{ or }x = 3"), ("Gradient: −1", "\\text{Gradient: }-1"), ("x-intercepts: π/2", "\\text{x-intercepts: }\\frac{\\pi}{2}"), ("mgh = 2", "mgh = 2"),
+                          ("arg z = 2", "\\arg z = 2"), ("No real solutions", "\\text{No real solutions}"), ("sin(x) = 2", "\\sin(x) = 2"), ("lcm(4, 6)", "\\operatorname{lcm}(4, 6)"), ("ax + by = 1", "ax + by = 1"), ("x̄ = 2", "\\bar{x} = 2"), ("yₙ₊₁ = yₙ²", "y_{n+1} = y_{n}^{2}"), ("√26/2", "\\frac{\\sqrt{26}}{2}"), ("∛2", "\\sqrt[3]{2}"), ("a ⊕ b", "a \\oplus b"), ("#FF5733", "\\#FF5733"),
+                          ("One moment: the card is made again when they arrive.", "\\text{One moment: the card is made again when they arrive.}"), ("An imaginary number", "\\text{An imaginary number}"), ("cost = 12·3", "\\mathrm{cost} = 12 \\cdot 3"), ("SHA-256(\"hello & x²\")", "SHA-256(\"hello & x²\")")] {
+        workingCheck(t(math).latex == latex, "\(math) is copied as \(t(math).latex), not \(latex)")
+    }
+
     for typed in ["2+2", "sinh(1)", "sqrt(2)", "sin(1)+sin(20°)", "ln(2)"] {
         let d = Solver.details(typed)
         workingCheck(d?.unitCircle == nil && d?.graph == nil, "\(typed) has a drawing of an angle")
     }
     // A tangent with no value, and the cotangent beside it, which has one.
     for typed in ["tan(pi/2)", "tan(90°)", "tan(3pi/2)+1", "tan(-pi/2)", "tan(270°)", "tan(pi/2)*0", "cot(pi)", "sec(pi/2)"] { workingCheck(Solver.solve(typed)?.exact == "Undefined", "\(typed) is \(Solver.solve(typed)?.exact ?? "nil")") }
+    // What has no value leaves none to what is worked from it: 1/0 is not infinity, to be divided into 1 for 0.
+    for typed in ["1/(1/0)", "1/(1/(1/0))", "1/(1/(1/(1/0)))", "5+1/(1/0)", "1/ln(0)", "1/lg(0)", "e^(ln(0))", "e^(-1/0)", "2^(-1/0)", "atan(1/0)", "tanh(1/0)", "min(1,1/0)", "1/(0^-1)", "1/cot(0)", "1/sec(90°)", "1/atanh(1)", "x=1/(1/0)", "a=1/(1/0)", "50% of 1/(1/0)"] { card(typed, "Undefined") }
+    for typed in ["1/(1/0)=0", "3>1/(1/0)"] { workingCheck(Solver.solve(typed)?.exact != "True", "\(typed) was found true") }
+    card("1/(1/0)", "Undefined", "It is divided by zero.")
+    // What is only too large to be held is another matter, and the cotangent, kept as 1/tan, is 0 at 90°.
+    card("1/3^700", "Too small")
+    for (typed, value) in [("cot(90°)", "= 0"), ("cot(pi/2)", "= 0"), ("cos(90°)/sin(90°)", "= 0"), ("1/tan(90°)", "= 0"), ("atan(3^700)", "= π/2")] { workingCheck(Solver.solve(typed)?.exact == value, "\(typed) gave \(Solver.solve(typed)?.exact ?? "nil"), not \(value)") }
+    let over = Expr.op("/", .num(1), .unknown)
+    workingCheck(Expr.op("/", .num(1), over).eval(0).isNaN && Expr.op("+", over, .num(1)).eval(0).isInfinite && Expr.op("/", .num(1), over).eval(2) == 2, "1/(1/x) has no value at 0, and 1/x + 1 is to keep its asymptote there")
     for (typed, wanted) in [("cot(pi/2)", "= 0"), ("cot(90°)", "= 0"), ("cot(pi/4)", "= 1"), ("tan(pi)", "= 0"), ("tan(1.57)", "≈ 1255.77"), ("sin(pi/6)", "= 1/2"), ("tan(1.571)", "≈ −4909.83")] { workingCheck(Solver.solve(typed)?.exact == wanted, "\(typed) is \(Solver.solve(typed)?.exact ?? "nil")") }
 
     // A complex number on the plane, or the one whose modulus, argument or part is asked for; a real one has no such picture.

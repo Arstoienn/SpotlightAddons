@@ -40,7 +40,7 @@ final class SettingsPages: NSTabViewController {
     private static let pages: [(id: String, title: String, symbol: String, height: CGFloat, view: AnyView)] = [
         ("general", "General", "gearshape", 660, AnyView(GeneralSettings())),
         ("answers", "Answers", "equal.square", 600, AnyView(AnswersSettings())),
-        ("cards", "Cards", "rectangle.stack", 510, AnyView(CardsSettings())),
+        ("cards", "Cards", "rectangle.stack", 616, AnyView(CardsSettings())),
         ("constants", "Constants", "atom", 450, AnyView(ConstantsSettings())),
     ]
 
@@ -95,6 +95,20 @@ private func tapped<Value: Equatable>(_ setting: Binding<Value>) -> Binding<Valu
 enum Prefs {
     private static func flag(_ key: String, _ fallback: Bool) -> Bool { UserDefaults.standard.object(forKey: key) as? Bool ?? fallback }
 
+    // The look of the card and its panel: Spotlight's own, as it is found to be, unless one is chosen.
+    enum Look: String, CaseIterable {
+        case automatic, classic, siri
+        var title: String { switch self { case .automatic: "Automatic"; case .classic: "Classic"; case .siri: "Siri" } }
+        var detail: String {
+            switch self {
+            case .automatic: "The card takes the appearance that Spotlight itself has."
+            case .classic: "Frosted glass, light or dark as the Mac is."
+            case .siri: "Dark, clear glass with a lit edge, on a light Mac as well."
+            }
+        }
+    }
+    static var look: Look { UserDefaults.standard.string(forKey: "look").flatMap(Look.init) ?? .automatic }
+
     static var returnCopies: Bool { flag("returnCopies", true) }
     static var copyLatex: Bool { flag("copyLatex", true) }   // a click on a line of the panel copies its LaTeX
     static var log: Bool { flag("log", false) }
@@ -117,7 +131,7 @@ enum Prefs {
 
 // What is kept, and what it was before anything was chosen.
 private let defaultSettings: [String: Any] = [
-    "degrees": false, "figures": 6, "exact": true, "decimalFirst": true, "arithmetic": true, "paths": true, "commands": false, "commandReturn": true, "astronomy": true,
+    "degrees": false, "figures": 6, "exact": true, "decimalFirst": true, "arithmetic": true, "paths": true, "commands": false, "commandReturn": true, "astronomy": true, "look": Prefs.Look.automatic.rawValue,
     "basePrefix": false, "constant.g": true, "constant.G": true,
     "constant.c": true, "precise": false, "constantValue.g": 0.0, "constantValue.G": 0.0, "constantValue.c": 0.0, "copyAsShown": false, "copyLatex": true, "returnCopies": true, "log": false, "welcome": true, "checkForUpdates": true,
 ]
@@ -428,9 +442,9 @@ struct AnswersSettings: View {
                 }
                 Picker(selection: $copyLatex) {
                     Text("LaTeX: \\frac{5}{2}").tag(true)
-                    Text("The line as shown: 5/2").tag(false)
+                    Text("Text as shown: 5/2").tag(false)
                 } label: {
-                    RowLabel(title: "A line of the working copies", detail: "A right-click copies the other form.")
+                    RowLabel(title: "The working is copied as", detail: "This applies to a line and to the whole. A right-click copies the other form.")
                 }
                 Switch(title: "Return copies the answer", detail: "Applies while the pointer is on the card; on a line of the working, that line is copied. Elsewhere Return remains Spotlight's.", isOn: $returnCopies)
             } header: {
@@ -452,9 +466,18 @@ struct CardsSettings: View {
     @AppStorage("commands") private var commands = false
     @AppStorage("commandReturn") private var commandReturn = true
     @AppStorage("astronomy") private var astronomy = true
+    @AppStorage("look") private var look = Prefs.Look.automatic
 
     var body: some View {
         Form {
+            Section {
+                Picker(selection: tapped($look)) {
+                    ForEach(Prefs.Look.allCases, id: \.self) { Text($0.title).tag($0) }
+                } label: {
+                    RowLabel(title: "Appearance", detail: look.detail)
+                }
+                .pickerStyle(.segmented)
+            }
             Section {
                 Switch(title: "Arithmetic", typed: "12*3+4", detail: "Spotlight's own calculator answers this as well. When off, only Spotlight's answer is shown.", isOn: $arithmetic)
             } header: {

@@ -309,18 +309,24 @@ struct Relation {
     static func zeros(_ h: (Double) -> Double, in range: ClosedRange<Double> = -50...50, steps: Int = 4000) -> [Double] {
         var found: [Double] = []
         let dx = (range.upperBound - range.lowerBound) / Double(steps)
-        var x0 = range.lowerBound, y0 = h(x0)
+        var x0 = range.lowerBound, y0 = h(x0), level = 0
         for i in 1...steps {
             let x1 = range.lowerBound + Double(i) * dx, y1 = h(x1)
             defer { (x0, y0) = (x1, y1) }
             guard y0.isFinite, y1.isFinite else { continue }
+            // Nought for a tenth of the way together, as x³ over a number too large to hold is: it lies along the axis,
+            // and has no points on it to name. Each of thousands was worked on for seconds.
+            level = y0 == 0 ? level + 1 : 0
+            if level > steps / 10 { return [] }
             if y0 == 0 { found.append(x0); continue }
             guard (y0 < 0) != (y1 < 0), y1 != 0 else { continue }
             // Not across a jump, as 1/x is at 0.
             guard abs(y0) + abs(y1) < 1e3 * max(1, dx * 100) else { continue }
             var (a, b, ya) = (x0, x1, y0)
             for _ in 0..<80 {
-                let mid = (a + b) / 2, ym = h(mid)
+                let mid = (a + b) / 2
+                if mid == a || mid == b { break }   // no number is left between them
+                let ym = h(mid)
                 if (ym < 0) == (ya < 0) { (a, ya) = (mid, ym) } else { b = mid }
             }
             // A zero, and not a jump from one side of zero to the other, as csc x makes at π.
@@ -339,8 +345,9 @@ struct Relation {
         return found.map(tidy).sorted().reduce(into: []) { out, x in if out.last.map({ abs($0 - x) > 1e-7 }) ?? true { out.append(x) } }
     }
 
-    // Where the function turns, each a minimum or a maximum, on the part of it in view.
-    static func turningPoints(_ f: (Double) -> Double, in range: ClosedRange<Double> = -20...20) -> [(x: Double, y: Double, minimum: Bool)] {
+    // Where the function turns, each a minimum or a maximum, on the part of it in view. most: how many of them are any
+    // use, one more than which is enough to know that there are too many: sin 212x turns thousands of times.
+    static func turningPoints(_ f: (Double) -> Double, in range: ClosedRange<Double> = -20...20, where counts: (Double) -> Bool = { _ in true }, most: Int) -> [(x: Double, y: Double, minimum: Bool)] {
         let steps = 4000, dx = (range.upperBound - range.lowerBound) / Double(steps)
         var out: [(x: Double, y: Double, minimum: Bool)] = []
         for i in 1..<steps {
@@ -352,7 +359,9 @@ struct Relation {
             guard minimum || maximum else { continue }
             let at = tidy(refineMinimum({ minimum ? f($0) : -f($0) }, x - dx, x + dx)), y = f(at)
             guard y.isFinite, abs(y - m) <= abs(l - m) + abs(r - m) + 1e-9 else { continue }
+            guard counts(at) else { continue }
             out.append((at, tidy(y), minimum))
+            if out.count > most { break }
         }
         return out
     }
@@ -361,8 +370,9 @@ struct Relation {
         var (a, b) = (lo, hi)
         let ratio = (5.0.squareRoot() - 1) / 2
         for _ in 0..<100 {
-            let c = b - ratio * (b - a), d = a + ratio * (b - a)
+            let c = b - ratio * (b - a), d = a + ratio * (b - a), before = (a, b)
             if h(c) < h(d) { b = d } else { a = c }
+            if (a, b) == before { break }   // as near as numbers go
         }
         return (a + b) / 2
     }
@@ -377,7 +387,7 @@ struct Relation {
 
     // Exactly where that is sure: 3/2, 1 + √2, and π/2 or 2π, a multiple of π being the x-intercept of a sine.
     static func value(_ x: Double) -> Math {
-        if x != 0, let (p, q) = rational(x / Double.pi), q <= 12, abs(p) <= 48, abs(Double(p) / Double(q) * Double.pi - x) < 1e-10 {
+        if x != 0, let (p, q) = rational(x / Double.pi, upTo: 12), abs(p) <= 48, abs(Double(p) / Double(q) * Double.pi - x) < 1e-10 {
             let top = abs(p) == 1 ? "π" : "\(abs(p))π"
             return t((p < 0 ? "−" : "") + (q == 1 ? top : top + "/\(q)"))
         }
@@ -469,7 +479,7 @@ struct Relation {
         case .curve:
             guard let f else { return "Curve in x and y" }
             // A curve is told by its turning points, where it has a few, and otherwise by where it meets the y-axis.
-            let turns = turns(f)
+            let turns = turns(f, most: 2)
             if (1...2).contains(turns.count) {
                 let said = turns.map { ($0.minimum ? "minimum" : "maximum", Relation.point(($0.x, $0.y)).plain) }
                 let whole = "Curve with " + said.map { "a \($0.0) at \($0.1)" }.joined(separator: " and "), bare = said.map { "\($0.0) \($0.1)" }.joined(separator: ", ")
@@ -491,14 +501,15 @@ struct Relation {
     }
 
     // The turning points, each where the derivative is zero to the last figure, so that 1 − √2 can be told for what it is.
-    private func turns(_ f: @escaping (Double) -> Double) -> [(x: Double, y: Double, minimum: Bool)] {
-        let found = Relation.turningPoints(f, in: restriction?.window(-20...20) ?? -20...20).filter { restriction?.contains($0.x) ?? true }
+    // More than most of them, and they are not all here.
+    private func turns(_ f: @escaping (Double) -> Double, most: Int) -> [(x: Double, y: Double, minimum: Bool)] {
+        let found = Relation.turningPoints(f, in: restriction?.window(-20...20) ?? -20...20, where: { restriction?.contains($0) ?? true }, most: most)
         guard case .function(let e, _) = form, let slope = Algebra.differentiated(e).map(Algebra.cleaned) else { return found.map { ($0.x, $0.y, $0.minimum) } }
         return found.map { p in
             var (a, b) = (p.x - 1e-4, p.x + 1e-4)
             let (sa, sb) = (slope.eval(a), slope.eval(b))
             guard sa.isFinite, sb.isFinite, (sa < 0) != (sb < 0) else { return (p.x, p.y, p.minimum) }
-            for _ in 0..<70 { let c = (a + b) / 2; if (slope.eval(c) < 0) == (sa < 0) { a = c } else { b = c } }
+            for _ in 0..<70 { let c = (a + b) / 2; if c == a || c == b { break }; if (slope.eval(c) < 0) == (sa < 0) { a = c } else { b = c } }
             let x = Relation.tidy((a + b) / 2), y = f(x)
             return y.isFinite ? (x, Relation.tidy(y), p.minimum) : (p.x, p.y, p.minimum)
         }
@@ -506,11 +517,11 @@ struct Relation {
 
     var solution: Solution {
         var facts: [String] = []
-        let xs = xIntercepts.values, ys = yIntercepts
+        let xs = xIntercepts.values, ys = yIntercepts, headline = headline
         // The turning points not said above, to three places; exactly in the working.
         if case .curve = shape, let f, headline.hasPrefix("Curve with"), !headline.contains("(") {
             func short(_ v: Double) -> String { abs(v) >= 0.01 && abs(v) < 1e5 ? decimal((v * 1000).rounded() / 1000) : decimal(v) }
-            facts.append(turns(f).map { "\($0.minimum ? "minimum" : "maximum") (\(short($0.x)), \(short($0.y)))" }.joined(separator: ", "))
+            facts.append(turns(f, most: 2).map { "\($0.minimum ? "minimum" : "maximum") (\(short($0.x)), \(short($0.y)))" }.joined(separator: ", "))
         }
         if !xs.isEmpty, xs.count <= 4 { facts.append("\(across)-intercept\(xs.count == 1 ? "" : "s") " + Relation.list(xs).plain) }
         if !ys.isEmpty, ys.count <= 4 { facts.append("\(up)-intercept\(ys.count == 1 ? "" : "s") " + Relation.list(ys).plain) }
@@ -580,7 +591,7 @@ struct Relation {
         let asymptotes = asymptotes
         if let asymptotes { steps += asymptotes.steps(x) }
         if let f, case .curve = shape {
-            let turns = turns(f)
+            let turns = turns(f, most: 6)
             if !turns.isEmpty, turns.count <= 6 {
                 let shown: [Math] = turns.enumerated().flatMap { i, p -> [Math] in
                     (i == 0 ? [] : [t(";  ")]) + [Relation.point((p.x, p.y)), t(p.minimum ? " minimum" : " maximum")]

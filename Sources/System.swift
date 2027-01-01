@@ -421,14 +421,14 @@ struct NonlinearSystem {
 // otherwise its decimal.
 func closedForm(_ v: Double) -> Math {
     if !Options.exact || abs(v - v.rounded()) < 1e-9 { return t(decimal(v)) }
-    if let (p, q) = rational(v), q <= 100 { return fractionMath(p, q) }
+    if let (p, q) = rational(v, upTo: 100) { return fractionMath(p, q) }
     for k in [2, 3, 5, 6, 7, 10, 11, 13, 14, 15] {
         let root = Double(k).squareRoot()
         for den in [1, 2, 3, 4, 6] {
             for num in 1...12 {
                 for b in [Double(num) / Double(den), -Double(num) / Double(den)] {
                     let a = v - b * root
-                    guard let (ap, aq) = rational(a), aq <= 12, abs(ap) <= 200,
+                    guard let (ap, aq) = rational(a, upTo: 12), abs(ap) <= 200,
                           abs(Double(ap) / Double(aq) + b * root - v) < 1e-10 else { continue }
                     // Over a common denominator: (A ± B√k)/d.
                     let (bp, bq) = reduced(b < 0 ? -num : num, den)

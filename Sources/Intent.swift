@@ -12,9 +12,11 @@ enum MathIntent {
     case lookup(Lookup)                              // base64(hello), unix 1735530000, U+1F600, ip
     case algebraicFraction(AlgebraicFraction)        // (x² − 16)/(x − 4) is x + 4
     case unfinished(Unfinished)                      // 2x: an expression, and no value for its letter
+    case cast(Cast)                                  // (int) 7/2, by the rules of C
     case uncertain(Uncertain)                        // (5.0 ± 0.1) × (2.0 ± 0.05)
     case moment(Moment)                              // days until 1 May, 3pm London in Taipei
     case fit(Fit)                                    // the line of best fit through points
+    case fitWanting(Fit.Wanting)                     // the same, with its values not all there yet
     case colour(Colour)
     case circuit(Circuit)
     case sequence(Sequence)
@@ -64,9 +66,10 @@ enum MathIntent {
         case .lookup(let l): return l.symbol
         case .algebraicFraction: return "parentheses"
         case .unfinished: return "x.squareroot"
+        case .cast: return "chevron.left.forwardslash.chevron.right"
         case .uncertain: return "plusminus"
         case .moment: return "calendar"
-        case .fit: return "chart.dots.scatter"
+        case .fit, .fitWanting: return "chart.dots.scatter"
         case .colour: return "paintpalette"
         case .circuit: return "cpu"
         case .relation: return "chart.xyaxis.line"
@@ -102,6 +105,7 @@ enum MathIntent {
         case .lookup: return "Looking something up"
         case .algebraicFraction: return "Simplifying a fraction"
         case .unfinished: return "Reading an expression"
+        case .cast: return "Casting to a type"
         case .uncertain: return "Combining uncertainties"
         case .moment: return "Working with dates and times"
         case .fit: return "Finding a line of best fit"
@@ -123,7 +127,7 @@ enum MathIntent {
         case .functionValue: return "Evaluating a function"
         case .linearSystem, .nonlinearSystem: return "Solving simultaneous equations"
         case .letterSystem: return "Solving simultaneous equations in letters"
-        case .insufficient: return "Finding what is wanting"
+        case .insufficient, .fitWanting: return "Finding what is wanting"
         case .conversion: return "Converting units"
         case .complex: return "Working with complex numbers"
         case .numberFacts: return "Describing a number"
@@ -162,10 +166,26 @@ enum Analyzer {
 
     // Read the input, and say what is asked of it; nil for what is no question.
     static func read(_ typed: String) -> Reading? {
+        // The words of LaTeX, 255\text{ in hex}, as this app itself copies them, are first read for what they say. Where they
+        // say nothing to it, they are what is written round a formula, and are left out (Latex.swift).
+        if typed.contains("\\text{") {
+            let worded = typed.replacingOccurrences(of: "\\\\text\\{([^{}]*)\\}", with: "$1", options: .regularExpression)
+            if worded != typed, let reading = read(worded) { return reading }
+        }
         // Past anything typed into Spotlight, a thousand characters or brackets sixty deep, there is
         // no card: a sum of thousands of terms, or roots nested hundreds deep, would take seconds to
         // read, work out, write out and draw, or run out of room doing it.
         guard typed.count <= (Astronomy.marked(typed) ? 32000 : 1000), Analyzer.nesting(typed) <= 60 else { return nil }
+        // Several formulas pasted together are one question if they can be, f(x) = x² and f(3); and otherwise the first
+        // of them that has an answer is given it, and it is said which that is.
+        if let formulas = Latex.formulas(typed) {
+            for (i, text) in ([formulas.joined(separator: ", ")] + formulas).enumerated() {
+                guard var reading = read(text), Solver.answer(for: reading) != nil else { continue }
+                if i > 0 { reading.notes.append("Only formula \(i) of \(formulas.count) is answered") }
+                return reading
+            }
+            return nil
+        }
         // A line for Terminal is read before anything else, and kept exactly as typed: > 2+2 is a
         // command, not 4, and ans and clip in it are left as they are.
         if let command = Command.parse(typed) { return Reading(intent: .command(command), input: typed) }
@@ -185,12 +205,18 @@ enum Analyzer {
         // A statement about whole numbers to prove, in words: read before the words turn it away as prose.
         if let proof = Proof.parse(typed) { return Reading(intent: .proof(proof), input: typed) }
         // Measurements, dates and points, each read before its words or commas turn it away.
+        if let cast = Cast.parse(typed) { return Reading(intent: .cast(cast), input: typed) }
         if let uncertain = Uncertain.parse(typed) { return Reading(intent: .uncertain(uncertain), input: typed) }
         if let square = Unfinished.asked(Latex.plain(typed)) { return Reading(intent: .unfinished(square), input: typed) }
         if let moment = Moment.parse(typed) { return Reading(intent: .moment(moment), input: typed) }
-        if typed.range(of: "linreg", options: .caseInsensitive) == nil, let fit = Fit.parse(typed) { return Reading(intent: .fit(fit), input: typed) }
-        let asTyped = typed   // before it is tidied: lcm(4,6) is not bracketed as it was written
-        guard let tidied = Hash.numbers(in: typed).map(Prose.tidy), !Prose.reads(tidied) else { return nil }
+        if typed.range(of: "linreg", options: .caseInsensitive) == nil, let fit = Fit.read(typed) {
+            switch fit {
+            case .fit(let fit): return Reading(intent: .fit(fit), input: typed)
+            case .wanting(let wanting): return Reading(intent: .fitWanting(wanting), input: typed)
+            }
+        }
+        let asTyped = Latex.based(typed)   // before it is tidied: lcm(4,6) is not bracketed as it was written
+        guard let tidied = Hash.numbers(in: asTyped).map(Prose.tidy), !Prose.reads(tidied) else { return nil }
         // (0 = 0) = 0: a statement in brackets used as a number is 1 or 0, and the card says which.
         let (typed, judged) = Iverson.substituted(Ordering.questionFirst(tidied))
         // u_1 = 12, u_5 = 29, u_10 = ? asks for the tenth term, and is no "x = ?" after a formula.

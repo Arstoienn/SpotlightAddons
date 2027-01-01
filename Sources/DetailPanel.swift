@@ -15,7 +15,6 @@ final class DetailPanel {
     private var tracker: ExitTracker?
     private var model: DetailModel?
     private var onCollapsed: () -> Void = {}
-    private var shadowTimer: Timer?
     private var pinches: PinchForwarder?
     private let margin = Chrome.shadowRoom
     private var card = NSRect.zero      // the card it grew from
@@ -23,7 +22,9 @@ final class DetailPanel {
     private var fitting: CGFloat = 0    // as tall as the working is, the page of it that is shown
     private var foot: CGFloat?          // Spotlight's bottom edge, when it is known
     private var least: CGFloat = 360    // over a Spotlight of its field alone, with no list to reach down to
-    private var closing: Date?   // since when it has been on its way back to the card
+    private var closing = false  // on its way back to the card
+    private var opened = Date()  // when it last began to open
+    private let leaving = Poise(), returning = Poise()
     private var resizes = 0
     private var turns = 0        // counts each start one way or the other, so that one overtaken does not finish
     var isOpen: Bool { panel != nil }
@@ -63,10 +64,9 @@ final class DetailPanel {
         panel.backgroundColor = .clear
         panel.appearance = Chrome.appearance
         panel.isOpaque = false
-        // The system's shadow, with the same fine dark edge as the card's; it is worked out from
-        // what the window shows, so it is worked out again every frame while the glass moves.
-        // Lying on Spotlight, Spotlight's shadow is the only one.
-        panel.hasShadow = !onSpotlight
+        // It draws its own (PanelShadow), which moves with the glass and is the card's own when it is closed: the
+        // system's would have to be worked out again at every frame, and could not become Spotlight's on the way.
+        panel.hasShadow = false
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
 
         let model = DetailModel(cardHeight: card.height)
@@ -75,17 +75,13 @@ final class DetailPanel {
         model.contentChanged = { [weak self] in self?.fit(content: $0) }
         let host = FirstMouseHostingView(rootView: ZStack(alignment: .topLeading) {
             // Above Spotlight: the card, and the gap of 8 points between it and Spotlight's top edge.
-            TopShadow(above: card.height + 8, margin: margin, width: card.width, model: model)
+            PanelShadow(above: card.height + 8, margin: margin, width: card.width, model: model)
             ExpandingDetail(answer: answer, d: details, model: model).padding(margin)
         })
         panel.contentView = host
 
-        let tracker = ExitTracker { [weak self] in self?.collapse() }
+        let tracker = ExitTracker { [weak self] in self?.left() }
         tracker.onReturn = { [weak self] in self?.returned() }
-        tracker.inside = { [weak self, weak panel] in
-            _ = panel
-            return self?.glass.contains(NSEvent.mouseLocation) ?? false
-        }
         self.tracker = tracker
         self.model = model
         self.panel = panel
@@ -117,7 +113,7 @@ final class DetailPanel {
     // the panel has opened: down to its new bottom edge, or back up to it. The window is as large as the
     // larger of the two while the glass moves, and only the glass moves.
     func follow(spotlightBottom: CGFloat?) {
-        guard let panel, let model, closing == nil else { return }
+        guard let panel, let model, !closing else { return }
         foot = spotlightBottom
         let (height, onSpotlight) = size(spotlightBottom)
         guard abs(height - model.height) > 1 || onSpotlight != model.onSpotlight else { return }
@@ -125,15 +121,16 @@ final class DetailPanel {
             panel.setFrame(NSRect(x: card.minX, y: card.maxY - height, width: card.width, height: height).insetBy(dx: -margin, dy: -margin), display: true)
         }
         resizes += 1
-        let mine = resizes
+        let mine = resizes, held = glass.contains(RowTargetView.pointer())
         fit(max(height, model.height))
-        panel.hasShadow = !onSpotlight
-        followShadow(for: 0.6)
         withAnimation(Motion.reduced ? nil : Motion.open) {
             model.height = height
             model.onSpotlight = onSpotlight
         }
         watchPointer()
+        // Drawn in from under the pointer, it has been left, though no edge was crossed for AppKit to tell of. Not
+        // where the pointer was never on it, as when Return opened it.
+        if held { left() }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in
             if let self, mine == resizes, self.panel === panel { fit(height) }
         }
@@ -142,7 +139,7 @@ final class DetailPanel {
     // What is in it has become taller or shorter, as when another of its pages is chosen: the panel with it, by
     // the same rule as when it opened. But never drawn in from under the pointer, which would close it.
     private func fit(content: CGFloat) {
-        guard let model, model.settled, closing == nil, abs(content - fitting) > 1 else { return }
+        guard let model, model.settled, !closing, abs(content - fitting) > 1 else { return }
         let before = fitting
         fitting = content
         let height = size(foot).height
@@ -161,10 +158,11 @@ final class DetailPanel {
     // Open from wherever it is: from the card, or from part of the way back to it.
     private func grow() {
         guard let model else { return }
-        closing = nil
+        closing = false
+        opened = Date()
+        returning.stop()
         turns += 1
         let mine = turns
-        followShadow(for: 0.5)
         withAnimation(Motion.open) {
             model.expanded = true
         } completion: { [weak self] in
@@ -178,32 +176,22 @@ final class DetailPanel {
     // With motion reduced, nothing grows: the panel is at its full size, and fades in over the card.
     private func appear(_ panel: NSPanel, _ model: DetailModel, _ onCovered: @escaping () -> Void) {
         panel.alphaValue = 0
+        opened = Date()
         model.expanded = true
         model.settled = true
         NSAnimationContext.runAnimationGroup({ $0.duration = 0.18; panel.animator().alphaValue = 1 }, completionHandler: { [weak self] in
             // Not if it has been left or closed meanwhile: the card is then what is to be seen.
-            if self?.panel === panel, self?.closing == nil { onCovered() }
+            if self?.panel === panel, self?.closing == false { onCovered() }
         })
-    }
-
-    private func followShadow(for duration: TimeInterval) {
-        shadowTimer?.invalidate()
-        guard panel?.hasShadow == true else { return }
-        let end = Date().addingTimeInterval(duration)
-        let timer = Timer(timeInterval: 1.0 / 120, repeats: true) { [weak self] timer in
-            self?.panel?.invalidateShadow()
-            if Date() > end { timer.invalidate() }
-        }
-        RunLoop.main.add(timer, forMode: .common)
-        shadowTimer = timer
     }
 
     // The way it came: back up into the card's shape, whose top it never stopped showing, so the
     // card can take over without a seam. It is still open until it is there: the pointer brought back
-    // turns it round where it is, at the speed it has (returned).
-    func collapse() {
-        guard let panel, let model, closing == nil else { return }
-        closing = Date()
+    // to it turns it round where it is, at the speed it has (returned).
+    private func collapse() {
+        guard let panel, let model, !closing else { return }
+        closing = true
+        leaving.stop()
         turns += 1
         let mine = turns
         model.settled = false
@@ -211,24 +199,17 @@ final class DetailPanel {
             onCollapsed()
             return close(animated: true)
         }
-        followShadow(for: Motion.closed + Motion.handover)
         let shrink = { [weak self] in
             guard let self, mine == turns else { return }
             withAnimation(Motion.close) { model.expanded = false }
             DispatchQueue.main.asyncAfter(deadline: .now() + Motion.closed) { [weak self] in
                 guard let self, mine == turns else { return }
-                // The card comes in under the panel, and the panel goes from over it, half a step behind: at no
-                // moment neither, nor both at their full strength, one glass darkening the other.
+                // The one for the other, at once: they are alike to the shadow, and nothing is seen to change. Faded
+                // from one to the other, for as long as both were up there was glass on glass, and the whole flashed.
                 onCollapsed()
+                panel.alphaValue = 0
                 forget()
-                panel.ignoresMouseEvents = true
-                DispatchQueue.main.asyncAfter(deadline: .now() + Motion.handover / 2) {
-                    NSAnimationContext.runAnimationGroup({ context in
-                        context.duration = Motion.handover
-                        context.timingFunction = CAMediaTimingFunction(name: .linear)
-                        panel.animator().alphaValue = 0
-                    }, completionHandler: { panel.orderOut(nil) })
-                }
+                panel.orderOut(nil)
             }
         }
         // The card has to be there, unseen, before it can fade in.
@@ -240,18 +221,34 @@ final class DetailPanel {
         }
     }
 
-    // The pointer back over the panel while it closes. One that has only slipped over the edge, a moment
-    // ago, is taken back anywhere; after that, only on the card, which is what there is left to point at.
-    func returned() {
-        guard let since = closing, let model, !Motion.reduced else { return }
-        let glass = self.glass, pointer = RowTargetView.pointer()
-        guard glass.contains(pointer), Date().timeIntervalSince(since) < 0.12 || pointer.y > glass.maxY - model.cardHeight else { return }
-        grow()
+    // The pointer over its edge: gone once it has slowed somewhere else (Pace), and until then the panel has not
+    // stirred; nor does it turn back halfway through opening. Asked too when a pointer has opened it, which may have gone while
+    // it was being made ready, before there was an edge to cross.
+    func left() {
+        guard panel != nil, !closing, !leaving.isWatching else { return }
+        leaving.whenGone(beyond: { [weak self] in
+            guard let glass = self?.glass else { return 0 }
+            let p = RowTargetView.pointer()
+            return glass.contains(p) ? 0 : max(hypot(max(glass.minX - p.x, p.x - glass.maxX, 0), max(glass.minY - p.y, p.y - glass.maxY, 0)), 0.5)
+        }, ready: { [weak self] in self.map { Date().timeIntervalSince($0.opened) > Motion.opening } ?? true }) { [weak self] in self?.collapse() }
+    }
+
+    // The pointer back over the panel while it closes: slowed on the card, which is what there is left to point at,
+    // it opens again, and only passing over it does not.
+    private func returned() {
+        guard closing, !Motion.reduced, !returning.isWatching else { return }
+        returning.whenSlowed(inside: { [weak self] in
+            guard let self, closing, let model else { return false }
+            let pointer = RowTargetView.pointer()
+            return glass.contains(pointer) && pointer.y > glass.maxY - model.cardHeight
+        }) { [weak self] in self?.grow() }
     }
 
     private func forget() {
         turns += 1
-        closing = nil
+        closing = false
+        leaving.stop()
+        returning.stop()
         panel = nil
         model = nil
         tracker = nil
@@ -276,7 +273,14 @@ enum Chrome {
     static let margin: CGFloat = 0
     // Whether Spotlight is in the look the new Siri gives it, a dark clear pill with its list apart from
     // it; the card and the panel are then of the same glass.
-    static var pill = false
+    static var pill: Bool {
+        switch Prefs.look {
+        case .automatic: found
+        case .classic: false
+        case .siri: true
+        }
+    }
+    static var found = false     // so measured of Spotlight itself (SpotlightWatcher)
     static var radius: CGFloat { pill ? 33 : 26 }
     // The corners of what sits inside the panel, twelve points in from its edge: concentric with its own.
     static var inner: CGFloat { radius - 12 }
@@ -300,35 +304,41 @@ enum Chrome {
     static let shadowRoom: CGFloat = 104
 }
 
-// The shadow of the part of the panel above Spotlight, where the panel lies on Spotlight and the
-// system's shadow is off so as not to fall on Spotlight's: drawn round the glass of that part only,
-// none of it inside the glass, and fading out past Spotlight's top corners, where Spotlight's own shadow
-// carries on. Closed, the glass is the card's, and its shadow goes all round it.
+// The panel's shadow, drawn by hand. Closed, and open with nothing under it, it is the one the system draws round the
+// card, so that where the card takes over from the panel nothing is seen to change; and it grows with the glass, a
+// picture stretched across its middle. Where the open panel lies on Spotlight it is Spotlight's, wide and dark, round
+// the part above Spotlight only: none of it falls inside the glass, and it fades out past Spotlight's top corners,
+// where Spotlight's own carries on.
 //
-// Drawn once for each, open and closed, and kept: a blur this wide is slow, and the panel opens in a third of a second.
-struct TopShadow: View {
+// Each is drawn once and kept: a blur this wide is slow, and the panel opens in a third of a second.
+struct PanelShadow: View {
     let above: CGFloat       // from the top of the glass to Spotlight's top edge
     let margin: CGFloat
     let width: CGFloat
     let model: DetailModel
 
     var body: some View {
+        let joined = model.expanded && model.onSpotlight
         ZStack(alignment: .top) {
-            picture(open: false).opacity(model.expanded ? 0 : 1)
-            picture(open: true).opacity(model.expanded ? 1 : 0)
+            if let image = picture(joined: false) {
+                let cap = margin + floor((model.cardHeight - 1) / 2), side = floor((image.size.width - 1) / 2)
+                Image(nsImage: image).resizable(capInsets: EdgeInsets(top: cap, leading: side, bottom: cap, trailing: side), resizingMode: .stretch)
+                    .frame(width: image.size.width, height: (model.expanded && !model.onSpotlight ? model.height : model.cardHeight) + 2 * margin)
+                    .opacity(joined ? 0 : 1)
+            }
+            if let image = picture(joined: true) { Image(nsImage: image).opacity(joined ? 1 : 0) }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-        .opacity(model.onSpotlight ? 1 : 0)   // elsewhere the system draws one round the whole of it
         .allowsHitTesting(false)
     }
 
-    @ViewBuilder private func picture(open: Bool) -> some View {
-        if let image = CastShadow.picture(CastShadow(open: open, above: above, margin: margin, width: width, card: model.cardHeight)) { Image(nsImage: image) }
+    private func picture(joined: Bool) -> NSImage? {
+        CastShadow.picture(CastShadow(joined: joined, above: above, margin: margin, width: width, card: model.cardHeight))
     }
 }
 
 private struct CastShadow: View {
-    let open: Bool
+    let joined: Bool         // to Spotlight's, and not the card's
     let above: CGFloat
     let margin: CGFloat
     let width: CGFloat       // of the glass
@@ -337,7 +347,7 @@ private struct CastShadow: View {
     @MainActor private static var kept: [String: NSImage] = [:]
     @MainActor static func picture(_ shadow: CastShadow) -> NSImage? {
         let scale = NSScreen.screens.map(\.backingScaleFactor).max() ?? 2
-        let name = "\(shadow.open) \(shadow.above) \(shadow.margin) \(shadow.width) \(shadow.card) \(scale) \(Chrome.pill)"
+        let name = "\(shadow.joined) \(shadow.above) \(shadow.margin) \(shadow.width) \(shadow.card) \(scale) \(Chrome.pill)"
         if let image = kept[name] { return image }
         if kept.count > 12 { kept = [:] }
         let renderer = ImageRenderer(content: shadow)
@@ -346,16 +356,21 @@ private struct CastShadow: View {
         return kept[name]
     }
 
-    // Open, no further than it has faded out by.
-    private var height: CGFloat { open ? margin + above + 1.5 * Chrome.radius : card + 2 * margin }
+    // Each a black of so much, blurred by so much, and so far down. The card's is as measured from the system's own
+    // round it, which is the same on a light Mac and a dark one, and round a card and a panel; Spotlight's falls
+    // further, and is dark enough to be seen over a dark page.
+    private var falls: [(opacity: Double, radius: CGFloat, down: CGFloat)] {
+        joined ? [(0.35, 1, 0), (0.2, 16, 4), (0.5, 44, 10)] : [(0.29, 8.2, 4)]
+    }
+    // Joined, no further than it has faded out by.
+    private var height: CGFloat { joined ? margin + above + 1.5 * Chrome.radius : card + 2 * margin }
 
     var body: some View {
         Canvas { context, _ in
-            let shape = Path(roundedRect: CGRect(x: margin, y: margin, width: width, height: open ? above + 4 * Chrome.radius : card),
+            let shape = Path(roundedRect: CGRect(x: margin, y: margin, width: width, height: joined ? above + 4 * Chrome.radius : card),
                              cornerRadius: Chrome.corner(card), style: Chrome.pill ? .circular : .continuous)
-            // As the system draws a window's: a fine dark edge, and a soft fall below and round it, dark
-            // enough to be seen over a dark page. A shadow is gone at about its radius from the glass.
-            for (opacity, radius, down) in [(0.35, 1.0, 0.0), (0.2, 16.0, 4.0), (0.5, 44.0, 10.0)] {
+            // A shadow is gone at about its radius from the glass.
+            for (opacity, radius, down) in falls {
                 var shadow = context
                 shadow.addFilter(.shadow(color: .black.opacity(opacity), radius: radius, x: 0, y: down))
                 shadow.fill(shape, with: .color(.black))
@@ -364,10 +379,10 @@ private struct CastShadow: View {
             context.fill(shape, with: .color(.black))
         }
         .frame(width: width + 2 * margin, height: height)
-        // Open, it fades out down the round of Spotlight's corner, where Spotlight's own shadow comes in:
+        // Joined, it fades out down the round of Spotlight's corner, where Spotlight's own shadow comes in:
         // stopped at its top edge, it would leave a pale notch between the two.
         .mask {
-            LinearGradient(stops: open ? [.init(color: .black, location: 0), .init(color: .black, location: (margin + above) / height), .init(color: .clear, location: 1)]
+            LinearGradient(stops: joined ? [.init(color: .black, location: 0), .init(color: .black, location: (margin + above) / height), .init(color: .clear, location: 1)]
                                        : [.init(color: .black, location: 0), .init(color: .black, location: 1)], startPoint: .top, endPoint: .bottom)
         }
     }
@@ -376,15 +391,16 @@ private struct CastShadow: View {
 extension View {
     // open: the panel, whose glass is thick enough to read the working through; the card's own is clear.
     // height: the card's, for its ends are round all the way.
-    func spotlightGlass(open: Bool = false, height: CGFloat = Chrome.cardHeight) -> some View {
-        modifier(SpotlightGlass(open: open, height: height, pill: Chrome.pill))
+    func spotlightGlass(open: Bool = false, height: CGFloat = Chrome.cardHeight, full: CGFloat = 0) -> some View {
+        modifier(SpotlightGlass(open: open, height: height, full: full, pill: Chrome.pill))
     }
 }
 
 // Spotlight's own glass: frosted, or, in the look of the new Siri, obsidian.
 private struct SpotlightGlass: ViewModifier {
     let open: Bool
-    let height: CGFloat
+    let height: CGFloat      // closed
+    let full: CGFloat        // open
     let pill: Bool
     @Environment(\.accessibilityReduceTransparency) private var solid
     @Environment(\.colorSchemeContrast) private var contrast
@@ -404,7 +420,7 @@ private struct SpotlightGlass: ViewModifier {
             content
                 .background(ObsidianShade(open: open).clipShape(shape))
                 .glassEffect(open ? .regular : .clear, in: shape)
-                .overlay(ObsidianEdge(open: open, height: height))
+                .overlay(ObsidianEdge(open: open, height: height, full: full))
         } else {
             content.glassEffect(.regular, in: shape)
         }
@@ -429,64 +445,163 @@ struct ObsidianShade: View {
 
 // The light on its edge. The card is lit from below: a bright line along the bottom, gone by the time
 // the edge has turned upwards, with a glow just inside it, and at the top no line at all, the glass's
-// own being covered. The open panel is lit along its top, as Siri's list is.
+// own being covered. The open panel is lit along its top, as Siri's list is. It is one light, and as the panel opens
+// it runs from the one place to the other: parted at the middle of the foot, up both sides, and met again at the middle
+// of the top; and back the same way as it closes. It is only ever on the edge there is, never across what is in the
+// panel, and never lower than the card's foot: once the panel has grown past that the foot has no light, and there is
+// none on it again until it is back.
 //
-// Each look is drawn once and kept as a picture whose middle is stretched, its corners left as they are: drawn
+// At rest each look is a picture drawn once and kept, whose middle is stretched, its corners left as they are: drawn
 // afresh at every step of the panel's opening, six gradients the size of the panel, it held the opening to a
-// dozen steps a second.
+// dozen steps a second. On its way the light is a few plain lines, which cost next to nothing.
 struct ObsidianEdge: View {
     let open: Bool
     let height: CGFloat      // the card's
+    let full: CGFloat        // the panel's
     var body: some View {
-        // Each laid over the same room by itself: side by side in a stack, the taller of the two, which cannot be
-        // less than its corners, stretched the other past the card's top and bottom.
-        Color.clear
-            .overlay(alignment: .top) { picture(open: false).opacity(open ? 0 : 1) }
-            .overlay(alignment: .top) { picture(open: true).opacity(open ? 1 : 0) }
+        EdgeLight(way: open ? 1 : 0, height: height, full: full)
             .clipped()
             .allowsHitTesting(false)
     }
+}
 
-    @ViewBuilder private func picture(open: Bool) -> some View {
-        if let image = EdgeLight.picture(open: open, height: open ? 140 : height, card: height) {
+private struct EdgeLight: View, Animatable {
+    var way: Double          // how far the light has gone: 0 along the foot, 1 along the top
+    let height: CGFloat      // the card's
+    let full: CGFloat        // the panel's
+    var animatableData: Double { get { way } set { way = newValue } }
+
+    var body: some View {
+        // How far the panel's foot is below the card's, and how much of the light that leaves there. Reckoned from how far
+        // the glass has come, which goes by the same spring: asked how tall it is, SwiftUI says how tall it will be.
+        // The last half point is the slowest, and no more than a pixel: it is taken as there, where the card will have it.
+        let still = max(0, full - height) * max(0, way), below = still < 0.5 ? 0 : still, left = max(0, 1 - below / EdgeLight.gone), shown = height + min(below, EdgeLight.gone)
+        // The picture it sets out from and the one it comes to, each given up for the lines, which there look the same.
+        let foot = max(0, 1 - below), top = max(0, (way - 0.94) / 0.06)
+        // Each laid over the same room by itself: side by side in a stack, the taller of the two, which cannot be
+        // less than its corners, stretched the other past the card's top and bottom.
+        Color.clear
+            .overlay(alignment: .top) { picture(.closed).opacity(1 - way) }
+            .overlay(alignment: .top) { picture(.open).opacity(way) }
+            .overlay(alignment: .top) { picture(.foot).frame(height: height + below).opacity(foot) }
+            .overlay(alignment: .top) { picture(.top).opacity(top) }
+            .overlay(alignment: .top) {
+                if way > 0, top < 1 {
+                    lines(left).frame(height: height + below)
+                        .frame(height: shown, alignment: .top)
+                        .mask { LinearGradient(stops: [.init(color: .black, location: 0), .init(color: .black, location: 0.6), .init(color: .black.opacity(left), location: height / shown)],
+                                               startPoint: .top, endPoint: .bottom) }
+                        .opacity(1 - max(foot, top))
+                        .transition(.identity)
+                }
+            }
+    }
+    private static let gone: CGFloat = 3      // by when the foot has none: drawn off it to the two sides, and back on from them
+
+    @ViewBuilder private func picture(_ part: EdgePicture.Part) -> some View {
+        if let image = EdgePicture.of(part, height: part.isOpen ? 140 : height, card: height) {
             let cap = min(56, floor((image.size.height - 1) / 2)), side = floor((image.size.width - 1) / 2)
             Image(nsImage: image).resizable(capInsets: EdgeInsets(top: cap, leading: side, bottom: cap, trailing: side), resizingMode: .stretch)
         }
     }
+
+    // The line, of so many laid over one another, each stopping a little sooner round the turn, for it to fade; and the
+    // glow inside it, of three.
+    private func lines(_ left: CGFloat) -> some View {
+        let corner = Chrome.corner(height), layers = EdgePicture.fade(turning: corner)
+        return ZStack {
+            ForEach(layers.indices, id: \.self) { run(layers[$0].past, 1, corner, left).foregroundStyle(.white.opacity(layers[$0].opacity)) }
+            ForEach([1.5, 3, 5], id: \.self) { run(corner * 0.7, $0, corner, left).foregroundStyle(.white.opacity(0.05)) }
+        }
+    }
+    private func run(_ past: CGFloat, _ width: CGFloat, _ corner: CGFloat, _ left: CGFloat) -> some View {
+        EdgeRun(way: way, past: past, width: width, corner: corner, card: height, left: left).stroke(style: StrokeStyle(lineWidth: width))
+    }
 }
 
-private struct EdgeLight: View {
-    let open: Bool
+// The part of the edge the light is on, both sides of it alike.
+private struct EdgeRun: Shape {
+    let way: Double
+    let past: CGFloat        // how far beyond the turn it reaches, along the edge
+    let width: CGFloat
+    let corner: CGFloat
+    let card: CGFloat        // its height
+    let left: CGFloat        // how much of the foot has light, from its two ends inwards
+
+    nonisolated func path(in rect: CGRect) -> Path {
+        let r = rect.insetBy(dx: width / 2, dy: width / 2), round = min(corner - width / 2, r.height / 2)
+        guard round > 0, r.width > 2 * round else { return Path() }
+        // From the middle of the top, by the right, to the middle of the foot.
+        var side = Path()
+        side.move(to: CGPoint(x: r.midX, y: r.minY))
+        side.addArc(tangent1End: CGPoint(x: r.maxX, y: r.minY), tangent2End: CGPoint(x: r.maxX, y: r.midY), radius: round)
+        side.addArc(tangent1End: CGPoint(x: r.maxX, y: r.maxY), tangent2End: CGPoint(x: r.midX, y: r.maxY), radius: round)
+        side.addLine(to: CGPoint(x: r.midX, y: r.maxY))
+        let along = r.width / 2 - round, length = 2 * along + round * .pi + (r.height - 2 * round)
+        // Its two ends, measured from the top as they are on the card, however far down the panel goes.
+        let whole = length - (rect.height - card), upper = (whole - along) * (1 - way) - past, lower = along + past + (whole - along) * (1 - way)
+        let part = side.trimmedPath(from: min(1, max(0, upper / length)), to: min(lower, length - along * (1 - left)) / length)
+        return Path { $0.addPath(part); $0.addPath(part, transform: CGAffineTransform(a: -1, b: 0, c: 0, d: 1, tx: 2 * r.midX, ty: 0)) }
+    }
+}
+
+private struct EdgePicture: View {
+    // closed and open: what is there whatever the light does. foot and top: the light, at the one place and the other.
+    enum Part { case closed, open, foot, top
+        var isOpen: Bool { self == .open || self == .top }
+    }
+    let part: Part
     let height: CGFloat      // of the picture
     let card: CGFloat        // of the card, whose corners the top has
 
     @MainActor private static var kept: [String: NSImage] = [:]
-    @MainActor static func picture(open: Bool, height: CGFloat, card: CGFloat) -> NSImage? {
-        let scale = NSScreen.screens.map(\.backingScaleFactor).max() ?? 2, name = "\(open) \(height) \(card) \(scale) \(Chrome.pill)"
+    @MainActor static func of(_ part: Part, height: CGFloat, card: CGFloat) -> NSImage? {
+        let scale = NSScreen.screens.map(\.backingScaleFactor).max() ?? 2, name = "\(part) \(height) \(card) \(scale) \(Chrome.pill)"
         if let image = kept[name] { return image }
-        let renderer = ImageRenderer(content: EdgeLight(open: open, height: height, card: card).frame(width: 121, height: height))
+        let renderer = ImageRenderer(content: EdgePicture(part: part, height: height, card: card).frame(width: 121, height: height))
         renderer.scale = scale
         kept[name] = renderer.nsImage
         return kept[name]
     }
 
+    // How bright the line is so many points in from the lit edge.
+    private static let line: [(CGFloat, Double)] = [(0, 0.46), (3, 0.36), (10, 0.12), (22, 0.02), (34, 0)]
+
+    // The same, for a light that runs along the edge: how far past the start of the turn each of its layers goes, and
+    // how much each adds, laid over those that go further.
+    static func fade(turning corner: CGFloat) -> [(past: CGFloat, opacity: Double)] {
+        func bright(_ y: CGFloat) -> Double {
+            guard let k = line.indices.dropFirst().first(where: { line[$0].0 >= y }) else { return 0 }
+            let (a, b) = (line[k - 1], line[k])
+            return a.1 + (b.1 - a.1) * Double((y - a.0) / (b.0 - a.0))
+        }
+        let ends: [CGFloat] = [34, 22, 15, 10, 6, 3, 0]
+        return zip(ends, ends.dropFirst()).map { far, near in
+            (corner * acos(1 - min((far + near) / 2, corner) / corner), (bright(near) - bright(far)) / (1 - bright(far)))
+        }
+    }
+
     // Light from the lit edge inwards, as far as each point, in points.
     private func fading(_ stops: [(CGFloat, Double)]) -> LinearGradient {
         LinearGradient(stops: stops.map { .init(color: .white.opacity($0.1), location: min(1, $0.0 / height)) },
-                       startPoint: open ? .top : .bottom, endPoint: open ? .bottom : .top)
+                       startPoint: part.isOpen ? .top : .bottom, endPoint: part.isOpen ? .bottom : .top)
     }
 
     var body: some View {
-        let shape = Chrome.shape(open: open, height: card)
+        let shape = Chrome.shape(open: part.isOpen, height: card)
         ZStack {
-            if !open {
+            switch part {
+            case .closed:
                 shape.strokeBorder(Color.black, lineWidth: 1.5)
                     .mask(LinearGradient(stops: [.init(color: .black, location: 0), .init(color: .black, location: 0.45), .init(color: .clear, location: 0.75)],
                                          startPoint: .top, endPoint: .bottom))
+            case .open:
+                shape.strokeBorder(fading([(0, 0), (22, 0), (34, 0.06)]), lineWidth: 1)
+            case .foot, .top:
+                // The glow: lines laid over one another, each a point further in.
+                ForEach(1..<6) { shape.strokeBorder(fading([(0, 0.035), (6, 0.03), (16, 0)]), lineWidth: CGFloat($0)) }
+                shape.strokeBorder(fading(EdgePicture.line), lineWidth: 1)
             }
-            // The glow: lines laid over one another, each a point further in.
-            ForEach(1..<6) { shape.strokeBorder(fading([(0, 0.035), (6, 0.03), (16, 0)]), lineWidth: CGFloat($0)) }
-            shape.strokeBorder(fading([(0, 0.46), (3, 0.36), (10, 0.12), (22, 0.02), (34, open ? 0.06 : 0)]), lineWidth: 1)
         }
     }
 }
@@ -522,8 +637,24 @@ struct ExpandingDetail: View {
                 .background(.background.opacity(model.expanded ? 0.55 : 0))
                 .frame(height: model.expanded ? model.height : model.cardHeight, alignment: .top)
                 .clipShape(Chrome.shape(open: model.expanded, height: model.cardHeight))
-                .spotlightGlass(open: model.expanded, height: model.cardHeight)
+                .spotlightGlass(open: model.expanded, height: model.cardHeight, full: model.height)
+                .overlay(WindowRim(shape: Chrome.shape(open: model.expanded, height: model.cardHeight), joined: model.expanded && model.onSpotlight))
         }
+    }
+}
+
+// What the system draws along the edge of a window that it draws a shadow round, as the card's is: a faint light just
+// inside it, and just outside it a fine dark line. The panel draws its own shadow, and so these with it: without them
+// the card's edge changed as it took the panel's place.
+private struct WindowRim: View {
+    let shape: UnevenRoundedRectangle
+    let joined: Bool         // to Spotlight, whose shadow has a line of its own
+    var body: some View {
+        shape.strokeBorder(.white.opacity(0.066), lineWidth: 1)
+            .overlay(shape.strokeBorder(.white.opacity(0.016), lineWidth: 1.5))
+            .overlay(shape.inset(by: -0.5).strokeBorder(.black.opacity(joined ? 0 : 0.73), lineWidth: 0.5))
+            .overlay(shape.inset(by: -1).strokeBorder(.black.opacity(joined ? 0 : 0.17), lineWidth: 0.5))
+            .allowsHitTesting(false)
     }
 }
 
@@ -541,21 +672,10 @@ private final class ExitTracker: NSResponder {
     }
     required init?(coder: NSCoder) { fatalError() }
 
-    // Dragging the graph can carry the pointer out of the panel; that is not leaving it. Once the
-    // button is let go, the panel closes only if the pointer is still outside.
-    override func mouseExited(with event: NSEvent) {
-        guard NSEvent.pressedMouseButtons != 0 else { return onExit() }
-        Timer.scheduledTimer(withTimeInterval: 0.05, repeats: true) { [weak self] timer in
-            guard NSEvent.pressedMouseButtons == 0 else { return }
-            timer.invalidate()
-            if let self, !inside() { onExit() }
-        }
-    }
-
+    override func mouseExited(with event: NSEvent) { onExit() }
     override func mouseEntered(with event: NSEvent) { onReturn() }
     override func mouseMoved(with event: NSEvent) { onReturn() }
 
-    var inside: () -> Bool = { false }
     var onReturn: () -> Void = {}
 }
 
@@ -825,7 +945,7 @@ struct DetailContent: View {
         let working = d.presentation
         return VStack(alignment: .leading, spacing: 14) {
             // Of what was only looked up there is no working, and what was typed is in the heading already.
-            if !working.steps.isEmpty || d.sheets.isEmpty { section("Working", index: 0) {
+            if !working.steps.isEmpty || d.sheets.isEmpty { section("Working", index: 0, whole: d.written(notes: answer.notes).map { LineCopy($0) }) {
                 CopyRow(copy: LineCopy(d.equation)) {
                     labelled("Input") {
                         MathText(math: d.equation, size: 19)
@@ -970,8 +1090,8 @@ struct DetailContent: View {
         .padding(.top, 6)   // the working a step apart from the answer above it
     }
 
-    private func section<Content: View>(_ title: String, index: Int, @ViewBuilder content: () -> Content) -> some View {
-        WorkingSection(title: title, index: index, shown: shown, content: content)
+    private func section<Content: View>(_ title: String, index: Int, whole: LineCopy? = nil, @ViewBuilder content: () -> Content) -> some View {
+        WorkingSection(title: title, index: index, shown: shown, whole: whole, content: content)
     }
 
     private func labelled<Content: View>(_ label: String, @ViewBuilder content: () -> Content) -> some View {
@@ -1022,7 +1142,7 @@ private struct CommandBar: View {
     let draft: CommandDraft
 
     var body: some View {
-        CopyRow(copy: LineCopy(t(""), whole: draft.text), horizontalPadding: 14, verticalPadding: 11, showsCopyIcon: true) {
+        CopyRow(copy: LineCopy(t(""), whole: draft.text), horizontalPadding: 14, verticalPadding: 11, iconRoom: 42) {
             draft.parts.enumerated().reduce(Text("")) { line, part in
                 line + Text(verbatim: (part.offset > 0 ? " " : "") + part.element.text).foregroundStyle(part.element.lit ? Color.accentColor : Color.primary)
             }
@@ -1097,6 +1217,7 @@ private struct WorkingSection<Content: View>: View {
     var title: String?
     var index = 0
     let shown: Bool
+    var whole: LineCopy? = nil   // the whole of the working, copied by the button at the end of its title
     @ViewBuilder let content: Content
 
     var body: some View {
@@ -1106,6 +1227,9 @@ private struct WorkingSection<Content: View>: View {
                     .font(.system(size: 12, weight: .semibold))
                     .foregroundStyle(.secondary)
                     .padding(.leading, 16)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .overlay(alignment: .trailing) { if let whole { WholeCopy(copy: whole) } }
+                    .zIndex(1)
             }
             VStack(alignment: .leading, spacing: 0) { content }
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -1113,6 +1237,20 @@ private struct WorkingSection<Content: View>: View {
         .opacity(shown ? 1 : 0)
         .offset(y: shown || Motion.reduced ? 0 : 10)
         .animation(Motion.reduced ? nil : .spring(duration: 0.36, bounce: 0).delay(0.04 + 0.03 * Double(index)), value: shown)
+    }
+}
+
+// Copies all of the working at once. A row like any other, so that it is lit, clicked, and copied in the other form by a
+// right-click, and by Return, as they are; its sign in line with theirs.
+private struct WholeCopy: View {
+    let copy: LineCopy
+    var body: some View {
+        CopyRow(copy: copy, horizontalPadding: 10, verticalPadding: 4, iconRoom: 18) {
+            Text("Copy Working").font(.system(size: 12, weight: .medium)).foregroundStyle(.secondary).lineLimit(1)
+        }
+        .fixedSize()
+        .padding(.trailing, 6)
+        .help("Copy the input, every step and the answer")
     }
 }
 
@@ -1203,7 +1341,11 @@ private struct AstronomyWorkingView: View {
         VStack(alignment: .leading, spacing: 12) {
             let page = self.page ?? pages[min(DetailContent.astronomyPage, pages.count - 1)].page
             if pages.count > 1 {
-                PageBar(items: pages, selection: Binding(get: { page }, set: { self.page = $0 }))
+                HStack {
+                    PageBar(items: pages, selection: Binding(get: { page }, set: { self.page = $0 }))
+                    Spacer(minLength: 8)
+                    if let written = details.written() { WholeCopy(copy: LineCopy(written)) }
+                }
                     .padding(.leading, 12)
                     .opacity(shown ? 1 : 0)
                     .animation(.easeOut(duration: 0.2).delay(0.04), value: shown)
@@ -1390,6 +1532,9 @@ struct LineCopy {
         latex = whole == nil ? math.latex : nil
         text = whole ?? math.plain
     }
+
+    // All of a working.
+    init(_ written: Written) { (latex, text) = (written.markdown, written.text) }
 }
 
 // A line of the panel. Maths can't be selected like text, so the line copies itself: it is lit
@@ -1400,7 +1545,7 @@ private struct CopyRow<Content: View>: View {
     let copy: LineCopy?
     var horizontalPadding: CGFloat = 16
     var verticalPadding: CGFloat = 10
-    var showsCopyIcon = false
+    var iconRoom: CGFloat? = nil   // how wide a place the copy sign has where it is always shown
     @ViewBuilder let content: Content
     @State private var hovering = false
     @State private var pressed = false
@@ -1412,8 +1557,8 @@ private struct CopyRow<Content: View>: View {
             content.frame(maxWidth: .infinity, alignment: .leading)
             if copy != nil {
                 CopyMark(done: copied)
-                .frame(minWidth: showsCopyIcon ? 42 : nil)
-                .opacity(showsCopyIcon || hovering || copied ? 1 : 0)
+                .frame(minWidth: iconRoom)
+                .opacity(iconRoom != nil || hovering || copied ? 1 : 0)
             }
         }
         .padding(.horizontal, horizontalPadding)

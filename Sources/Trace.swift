@@ -6,6 +6,8 @@ import Foundation
 // not where the samples happened to fall: beside an asymptote a branch runs on until it is off the
 // view, the same height however the graph is moved, and nothing joins it to the branch on the other
 // side. A jump, as floor x makes, is a break too, and an end, as √x has at 0, is found exactly.
+// Between one sample and the next, less than a point apart, sin(1/x) may go up and down without end: followed for so
+// long and no longer, it is drawn there as what is seen of it, one stroke from the lowest it reached to the highest.
 struct Trace {
     struct Branch {
         var points: [CGPoint]     // held just off the view where the curve leaves it
@@ -18,6 +20,9 @@ struct Trace {
     private let low: Double, high: Double   // just off the view, where the curve is held
     private let fine: Double                // a climb that is drawn as one straight piece
     private var budget = 120_000             // values worked out at most, for a curve with more asymptotes than points across
+    private static let most = 400           // and between two samples: a climb to an asymptote and back takes half of it
+    private var allowance = Trace.most
+    private var reached: (low: Double, high: Double)?   // the lowest and the highest since the last sample
     private var branches: [Branch] = []
     private var current: [CGPoint] = [], values: [Double] = []
     private var atBreak = false
@@ -35,7 +40,12 @@ struct Trace {
     }
 
     private func held(_ y: Double) -> Double { min(max(y, low), high) }
-    private mutating func value(_ x: Double) -> Double { budget -= 1; return f(x) }
+    private mutating func value(_ x: Double) -> Double {
+        budget -= 1; allowance -= 1
+        let y = f(x)
+        if y.isFinite { reached = (min(reached?.low ?? y, y), max(reached?.high ?? y, y)) }
+        return y
+    }
 
     private mutating func add(_ p: (x: Double, y: Double)) { current.append(CGPoint(x: p.x, y: held(p.y))); values.append(p.y) }
 
@@ -56,6 +66,9 @@ struct Trace {
             let p = knots[i]
             guard i > 0 else { if p.y.isFinite { add(p) } else { atBreak = true }; continue }
             let before = knots[i - 1]
+            (allowance, reached) = (Trace.most, nil)
+            let start = (branches: branches.count, points: current.count, atBreak: atBreak)
+            defer { if allowance <= 0, before.y.isFinite, p.y.isFinite { stroke(from: start, before, p) } }
             // Growing to either side of a change of sign: an asymptote between, however flat it looks from here.
             if before.y.isFinite, p.y.isFinite, (before.y < 0) != (p.y < 0),
                // Beyond the edge of the view where that is where the point either side is.
@@ -70,6 +83,21 @@ struct Trace {
             step(before, p, 44)
         }
         close(atBreak: false)
+    }
+
+    // In place of all that was followed since the sample before: straight from the lowest to the highest.
+    private mutating func stroke(from start: (branches: Int, points: Int, atBreak: Bool), _ p: (x: Double, y: Double), _ q: (x: Double, y: Double)) {
+        guard let reached else { return }
+        if branches.count > start.branches {
+            (current, values) = (branches[start.branches].points, branches[start.branches].values)
+            branches.removeSubrange(start.branches...)
+        }
+        current.removeSubrange(start.points...); values.removeSubrange(start.points...)
+        atBreak = start.atBreak
+        // From whichever of the two the curve is nearer as it comes in.
+        let ends = abs(p.y - reached.low) < abs(p.y - reached.high) ? [reached.low, reached.high] : [reached.high, reached.low]
+        for (i, y) in ends.enumerated() { add((p.x + (q.x - p.x) * Double(i + 1) / 3, y)) }
+        add(q)
     }
 
     // A sharp peak between samples, as 1/x² has at 0, is a point of the curve like any other.
@@ -144,7 +172,7 @@ struct Trace {
             close(atBreak: true)
             return add(q)
         }
-        guard budget > 0 else {
+        guard budget > 0, allowance > 0 else {
             if climb > fine * 20 { close(atBreak: true) }
             return add(q)
         }

@@ -58,7 +58,7 @@ final class SpotlightWatcher {
         guard let spotlight = Self.host() else { return Log.note("Spotlight is not running") }
         inSiri = spotlight.bundleIdentifier == Self.siri
         inset = nil
-        Chrome.pill = false
+        Chrome.found = false
 
         let pid = spotlight.processIdentifier
         let app = AXUIElementCreateApplication(pid)
@@ -215,7 +215,7 @@ final class SpotlightWatcher {
             if rect.contains(field), !hasBackButton() {
                 inset = (field.minX - rect.minX, field.minY - rect.minY, rect.width)
                 // The pill comes to 86 points measured so, and the bar of the look before it to 80.
-                Chrome.pill = 2 * (field.minY - rect.minY) + field.height > 82
+                Chrome.found = 2 * (field.minY - rect.minY) + field.height > 82
             }
         } else {
             guard let inset, rect.contains(field) else { return nil }

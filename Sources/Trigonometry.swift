@@ -2,7 +2,8 @@ import CoreGraphics
 import Foundation
 
 // What is drawn beside the value of a sine, a cosine or a tangent: for the angles whose values are known exactly,
-// π/4 or 75°, the unit circle with the angle on it; for any other, sin(1/2), the curve with the point on it.
+// π/4 or 75°, the unit circle with the angle on it; for any other, sin(1/2), the curve with the point on it. One of another,
+// 2 sin(tan 4), has the curve of the whole, y = 2 sin(tan x), with the point where x is 4.
 
 struct UnitCircle {
     struct Mark {
@@ -66,6 +67,7 @@ enum Trigonometry {
     static func draw(_ e: Expr, in d: inout Details) {
         guard d.graph == nil, !e.hasUnknown else { return }
         let found = calls(e)
+        if found.count == 1, !calls(found[0].of).isEmpty { d.graph = nested(e); return }
         guard (1...4).contains(found.count), found.allSatisfy({ $0.of.eval(0).isFinite && calls($0.of).isEmpty }) else { return }
         if let circle = circle(found) { d.unitCircle = circle } else { d.graph = wave(found) }
     }
@@ -90,6 +92,49 @@ enum Trigonometry {
         return UnitCircle(marks: marks, inDegrees: found.contains { $0.degrees } || (Options.degrees && inverse.contains(found[0].name)))
     }
 
+    // The expression with x in the place of the number inside its innermost function; nil where there are two such.
+    private static func opened(_ e: Expr) -> (curve: Expr, at: Double, name: String, degrees: Bool)? {
+        switch e {
+        case .neg(let a): return opened(a).map { (.neg($0.curve), $0.at, $0.name, $0.degrees) }
+        case .op(let o, let a, let b):
+            switch (calls(a).isEmpty, calls(b).isEmpty) {
+            case (false, true): return opened(a).map { (.op(o, $0.curve, b), $0.at, $0.name, $0.degrees) }
+            case (true, false): return opened(b).map { (.op(o, a, $0.curve), $0.at, $0.name, $0.degrees) }
+            default: return nil
+            }
+        case .call(let f, let a):
+            guard calls(a).isEmpty else { return opened(a).map { (.call(f, $0.curve), $0.at, $0.name, $0.degrees) } }
+            let name = f.replacingOccurrences(of: "°", with: "")
+            guard direct.contains(name) || inverse.contains(name) else { return nil }
+            if case .call(let unit, let inner) = a, unit == "deg" || unit == "rad" { return (.call(f, .call(unit, .unknown)), inner.eval(0), name, unit == "deg") }
+            return (.call(f, .unknown), a.eval(0), name, name != f && direct.contains(name))
+        default: return nil
+        }
+    }
+
+    private static func nested(_ e: Expr) -> Graph? {
+        guard let (curve, x, name, degrees) = opened(e), case let y = curve.eval(x), x.isFinite, y.isFinite, abs(x) < 1e6, abs(y) < 1e4 else { return nil }
+        let xs = across([x], inverse.contains(name) ? [name] : [], turn: degrees ? 360 : 2 * .pi)
+        // As high as most of it goes: what runs off to infinity is not followed there.
+        let heights = (0...400).map { abs(curve.eval(xs.lowerBound + (xs.upperBound - xs.lowerBound) * Double($0) / 400)) }.filter(\.isFinite).sorted()
+        guard !heights.isEmpty else { return nil }
+        let tall = max(heights[heights.count * 4 / 5] * 1.6, abs(y) * 1.3, 1e-3)
+        var g = Graph(xName: "x", yName: "y", curves: [Graph.Curve(shape: .function { curve.eval($0) }, label: row(t("y = "), typeset(curve, "x")))], points: [CGPoint(x: x, y: y)])
+        g.frame = (xs, -tall...tall)
+        return g
+    }
+
+    // How much of the axis is shown: of an angle a whole turn, from nought, or for one far from there the turn it is in; of
+    // the number an inverse is taken of, what it may be.
+    private static func across(_ xs: [Double], _ inverses: [String], turn: Double) -> ClosedRange<Double> {
+        if !inverses.isEmpty {
+            let wide = inverses == ["atan"] ? max(6, xs.map(abs).max()! * 1.3) : 1.35
+            return -wide...wide
+        }
+        let far = xs.min()! < -turn || xs.max()! > 2 * turn
+        return far ? (xs.min()! - 0.6 * turn)...(xs.max()! + 0.6 * turn) : min(-0.1 * turn, xs.min()! - 0.2 * turn)...max(1.05 * turn, xs.max()! + 0.2 * turn)
+    }
+
     private static func wave(_ found: [(name: String, degrees: Bool, of: Expr)]) -> Graph? {
         let names = found.map(\.name).reduce(into: [String]()) { if !$0.contains($1) { $0.append($1) } }
         let given = inverse.contains(names[0]), degrees = found[0].degrees
@@ -105,15 +150,13 @@ enum Trigonometry {
         var g = Graph(xName: "x", yName: "y", curves: curves, points: points)
         let xs = points.map { Double($0.x) }, ys = points.map { Double($0.y) }, high = ys.map(abs).max()!
         let turn = degrees ? 360 : 2 * Double.pi
+        let shown = across(xs, given ? names : [], turn: turn)
         if given {
-            let wide = names == ["atan"] ? max(6, xs.map(abs).max()! * 1.3) : 1.35, tall = (names.contains("acos") ? 1.15 : 0.65) * turn / 2
-            g.frame = (-wide...wide, (names.contains("acos") ? -0.1 * turn : -tall)...tall)
+            let tall = (names.contains("acos") ? 1.15 : 0.65) * turn / 2
+            g.frame = (shown, (names.contains("acos") ? -0.1 * turn : -tall)...tall)
         } else {
-            // A whole turn of it, from nought; or, for an angle far from there, the turn it is in.
-            let far = xs.min()! < -turn || xs.max()! > 2 * turn
-            let lo = far ? xs.min()! - 0.6 * turn : min(-0.1 * turn, xs.min()! - 0.2 * turn), hi = far ? xs.max()! + 0.6 * turn : max(1.05 * turn, xs.max()! + 0.2 * turn)
             let tall = names.allSatisfy { ["sin", "cos"].contains($0) } ? 1.7 : max(4, high * 1.3)
-            g.frame = (lo...hi, -tall...tall)
+            g.frame = (shown, -tall...tall)
         }
         return g
     }

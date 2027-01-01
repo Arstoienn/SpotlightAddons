@@ -8,16 +8,50 @@ enum Motion {
     // As the Mac is set, in System Settings › Accessibility, asked each time.
     static var reduced: Bool { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
 
-    static let open = Animation.spring(duration: 0.38, bounce: 0)
-    static let close = Animation.spring(duration: 0.3, bounce: 0)
+    static let opening: TimeInterval = 0.32
+    static let open = Animation.spring(duration: opening, bounce: 0)
+    static let close = Animation.spring(duration: 0.24, bounce: 0)
     // When it has closed to within a fifth of a point. SwiftUI calls a spring complete at its duration,
     // when this one still has six points to go, and what is put in its place then is seen to jump.
-    static let closed: TimeInterval = 0.5
-    // The card taking over from the panel closed into its shape: long enough that the change of glass and
-    // shadow is not seen, too short to be seen itself.
-    static let handover: TimeInterval = 0.1
+    static let closed: TimeInterval = 0.4
     // A shade under the pointer: there at once, as the pointer is, and gone a little more slowly.
     static func shade(_ on: Bool) -> Animation? { on ? nil : .easeOut(duration: 0.16) }
+}
+
+// Watches the pointer for as long as there is something to decide, and does nothing until it has been (Pace).
+final class Poise {
+    private var timer: Timer?
+    var isWatching: Bool { timer != nil }
+
+    func stop() { timer?.invalidate(); timer = nil }
+    // The run loop keeps the timer whether or not there is anything left for it to tell.
+    deinit { timer?.invalidate() }
+
+    // Once the pointer has slowed inside.
+    func whenSlowed(inside: @escaping () -> Bool, _ act: @escaping () -> Void) {
+        var arrival = Pace.Arrival()
+        watch(act) { arrival.look(RowTargetView.pointer(), inside: inside(), held: NSEvent.pressedMouseButtons != 0, at: $0) }
+    }
+
+    // Once the pointer has gone. beyond: how far outside it is. ready: whether what is under way has come to its end,
+    // which is waited for.
+    func whenGone(beyond: @escaping () -> CGFloat, ready: @escaping () -> Bool, _ act: @escaping () -> Void) {
+        var departure = Pace.Departure()
+        watch(act) { departure.look(RowTargetView.pointer(), beyond: beyond(), held: NSEvent.pressedMouseButtons != 0, ready: ready(), at: $0) }
+    }
+
+    private func watch(_ act: @escaping () -> Void, _ look: @escaping (TimeInterval) -> Pace.Verdict) {
+        stop()
+        let timer = Timer(timeInterval: 1.0 / 120, repeats: true) { [weak self] timer in
+            // Let go of while it was watching.
+            guard let self else { return timer.invalidate() }
+            let verdict = look(ProcessInfo.processInfo.systemUptime)
+            if verdict != .wait { stop() }
+            if verdict == .act { act() }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        self.timer = timer
+    }
 }
 
 // What was being dragged when it was let go, carried on at the speed it had and slowing to a stop.
@@ -28,6 +62,7 @@ final class Momentum {
     static let least: CGFloat = 90           // points a second; slower than this it was put down, not thrown
 
     func stop() { timer?.invalidate(); timer = nil }
+    deinit { timer?.invalidate() }
 
     func start(_ velocity: CGSize, _ step: @escaping (CGSize) -> Void) {
         stop()

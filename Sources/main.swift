@@ -58,6 +58,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         Notices.opened["update"] = { [weak self] in self?.settings.show(status: true) }
         Notices.listen()
         Crash.watch()
+        Freeze.watch()
         Updater.shared.begin()
         SettingsButton.open = { [weak self] in self?.settings.show() }
         CompletionFace.choose = { [weak self] index in
@@ -207,6 +208,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if text != self.text { astronomyExpandRequested = nil }
         self.text = text
         typed += 1
+        // The app has stopped over this once, and does not try it again (Freeze).
+        defer { Freeze.done() }
+        guard Freeze.begins(text) else {
+            completion = nil
+            Log.note("typed \(text.count) characters: not tried again")
+            return hide()
+        }
         // In one of Spotlight's modes, what is typed filters its list: no card, and no completions,
         // until Spotlight is searching again.
         guard watcher.searching() else {
@@ -397,7 +405,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // to the pointer, not the pointer to the card.
         let pointer = NSEvent.mouseLocation
         guard byKey || hypot(pointer.x - pointerAtCard.x, pointer.y - pointerAtCard.y) > 2 else { return }
-        guard !detail.isOpen, let answer = CardText.of(text), answer.activity == nil, let details = Solver.details(text) else { return }
+        defer { Freeze.done() }
+        guard !detail.isOpen, Freeze.begins(text), let answer = CardText.of(text), answer.activity == nil, let details = Solver.details(text) else { return }
         // Spotlight as it is now: its list grows and shrinks with what is typed without moving it.
         let now = watcher.geometry()?.window ?? placement.flatMap { SpotlightWatcher.panel($0)?.rect } ?? spotlight
         let primary = NSScreen.screens.first?.frame.height ?? 0
@@ -407,6 +416,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                         guard let self, (SpotlightWatcher.alpha() ?? 0) > 0.5 else { return }
                         panel.reveal()
                     })
+        if !byKey { detail.left() }
     }
 
     func hide() {

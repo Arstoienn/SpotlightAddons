@@ -115,10 +115,12 @@ extension Solver {
             answer = Answer(sky.solution, details: { sky.details }, copy: { sky.copy }, values: { sky.value.map { [$0] } ?? [] })
         case .money(let money):
             answer = Answer(money.solution, details: { money.details }, copy: { money.copyText }, values: { money.value.isFinite ? [money.value] : [] })
+        case .cast(let c): answer = Answer(c.solution, details: { c.details }, copy: { c.copyText }, values: { c.values })
         case .uncertain(let u): answer = Answer(u.solution, details: { u.details }, copy: { u.copyText }, values: { [u.result.value] })
         case .moment(let moment):
             answer = Answer(moment.solution, details: { moment.details }, copy: { moment.copyText }, values: { moment.value.map { [$0] } ?? [] })
         case .fit(let fit): answer = Answer(fit.solution, details: { fit.details }, copy: { fit.copyText }, values: { [] })
+        case .fitWanting(let wanting): answer = Answer(wanting.solution, details: { wanting.details }, copy: { nil }, values: { [] })
         case .unfinished(let u): answer = Answer(u.solution, details: { u.details }, copy: { u.copyText }, values: { [] })
         case .algebraicFraction(let f): answer = Answer(f.solution, details: { f.details }, copy: { f.copyText }, values: { [] })
         case .lookup(let l): answer = Answer(l.solution, details: { l.details }, copy: { l.copyText }, values: { [] })

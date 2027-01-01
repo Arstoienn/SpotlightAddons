@@ -1,5 +1,22 @@
 import Foundation
 
+extension Expr {
+    // The terms added up, one below nought taken away: x − 1 and not x + −1. There is at least one.
+    //
+    // A loop, and to stay one. Written as reduce with "if case .neg(let inner)" in its closure, Swift 6.4's optimiser
+    // drops a part of the sum: sin 2x + cos 2x − 1 stopped the app, and only as it is built for release.
+    static func total(_ terms: [Expr]) -> Expr {
+        var all = terms[0]
+        for term in terms.dropFirst() {
+            switch term {
+            case .neg(let inner): all = .op("-", all, inner)
+            default: all = .op("+", all, term)
+            }
+        }
+        return all
+    }
+}
+
 // Asked for by name, for what is typed with no = in it: expand((x+1)^2), factor(x^2-5x+6),
 // derivative(x^3+2x), integrate(x^2, 0, 1), d/dx sin(x), ∫ x^2 dx. Each is worked in the one letter
 // of the expression, or in several for expand.
@@ -1095,10 +1112,7 @@ struct Algebra {
             if denominator != 1 { term = .op("/", term, .num(denominator)) }
             terms.append(numerator < 0 ? .neg(term) : term)
         }
-        return terms.dropFirst().reduce(terms[0]) { acc, term in
-            if case .neg(let inner) = term { return .op("-", acc, inner) }
-            return .op("+", acc, term)
-        }
+        return Expr.total(terms)
     }
 
     private static func reducedPair(_ p: Int, _ q: Int) -> (Double, Double) {

@@ -4,6 +4,28 @@ import Foundation
 // wrapped in \( \) or $ $. This turns them into the plain form the parser reads; anything it
 // does not know (\le, subscripts, matrices) makes it give up, and the input is left alone.
 enum Latex {
+    // log_2(8) and log₂ 8, the base written beneath as it is on paper, in the one form that has it: \log_{2}.
+    static func based(_ typed: String) -> String {
+        guard typed.contains("log_") || typed.contains("log") && typed.contains(where: { "₀₁₂₃₄₅₆₇₈₉".contains($0) }),
+              let find = try? NSRegularExpression(pattern: "(?<![A-Za-z\\\\])log(?:_\\{?([0-9]+|[a-z](?![A-Za-z]))\\}?|([₀-₉]+))") else { return typed }
+        var text = typed
+        for m in find.matches(in: typed, range: NSRange(typed.startIndex..., in: typed)).reversed() {
+            guard let whole = Range(m.range, in: text) else { continue }
+            let base = Range(m.range(at: 1), in: text).map { String(text[$0]) }
+                ?? Range(m.range(at: 2), in: text).map { String(String.UnicodeScalarView(text[$0].unicodeScalars.compactMap { Unicode.Scalar($0.value - 0x2080 + 0x30) })) } ?? ""
+            text.replaceSubrange(whole, with: "\\log_{\(base)} ")
+        }
+        return text
+    }
+
+    // $$…$$ $$…$$: several formulas pasted at once, with nothing else round them. nil for one alone.
+    static func formulas(_ typed: String) -> [String]? {
+        guard let find = try? NSRegularExpression(pattern: "\\$\\$([^$]+)\\$\\$|\\\\\\[((?:(?!\\\\\\]).)+)\\\\\\]", options: .dotMatchesLineSeparators) else { return nil }
+        let whole = NSRange(typed.startIndex..., in: typed), found = find.matches(in: typed, range: whole)
+        guard found.count >= 2, find.stringByReplacingMatches(in: typed, range: whole, withTemplate: "").allSatisfy({ $0.isWhitespace || ",;.".contains($0) }) else { return nil }
+        return found.compactMap { m in (Range(m.range(at: 1), in: typed) ?? Range(m.range(at: 2), in: typed)).map { typed[$0].trimmingCharacters(in: .whitespacesAndNewlines) } }
+    }
+
     static func plain(_ input: String) -> String {
         // Pasted LaTeX often comes over several lines.
         var s = input.components(separatedBy: .whitespacesAndNewlines).filter { !$0.isEmpty }.joined(separator: " ")
@@ -391,7 +413,7 @@ struct Evaluation {
             }
             if let why = expr.undefinedReason { return Solution(exact: "Undefined", approx: why) }
             // A root or a logarithm of a negative number, inside a larger sum: complex.
-            if v.isNaN, let z = ComplexValue.evaluate(expr), z.isFinite { return ComplexValue(value: ComplexValue.snapped(z), expr: expr).solution }
+            if v.isNaN, let complex = ComplexValue.of(expr) { return complex.solution }
             if v.isNaN { return Solution(exact: "Undefined", approx: "It has no real value.") }
             return Solution(exact: "Too large", approx: "It is beyond the largest number that can be held, about 1.8×10³⁰⁸.")
         }
@@ -669,10 +691,10 @@ extension Prose {
         replace(">>", "⇉")
         replace("(?<![&])&(?![&])", "⋀")
         for (name, symbol) in [("gcd", "⊓"), ("lcm", "⊔"), ("min", "↓"), ("max", "↑"), ("xor", "⊻"), ("bor", "⋁"), ("band", "⋀")] {
-            rewrite(&s, name) { $0.count >= 2 ? $0.dropFirst().reduce("(" + $0[0] + ")") { "(\($0)\(symbol)(\($1)))" } : nil }
+            rewrite(&s, name, afterNumber: true) { $0.count >= 2 ? $0.dropFirst().reduce("(" + $0[0] + ")") { "(\($0)\(symbol)(\($1)))" } : nil }
         }
         for (name, symbol) in [("nCr", "⒞"), ("comb", "⒞"), ("binom", "⒞"), ("nPr", "⒫"), ("perm", "⒫"), ("round", "⌖"), ("log", "⒧"), ("atan2", "⒜")] {
-            rewrite(&s, name) { $0.count == 2 ? "((\($0[0]))\(symbol)(\($0[1])))" : nil }
+            rewrite(&s, name, afterNumber: true) { $0.count == 2 ? "((\($0[0]))\(symbol)(\($0[1])))" : nil }
         }
         // C(5, 2), c(r, r + 1), P(n, 3) and p(n, r): a C or a P of either case with two numbers in
         // its brackets chooses or arranges, whatever the numbers are. Not p(x, y) = …, which names a
@@ -696,6 +718,8 @@ extension Prose {
             ("recip", { "(1/(\($0)))" }), ("exp2", { "(2^(\($0)))" }), ("exp10", { "(10^(\($0)))" }),
         ]
         for (name, make) in oneArgument { rewrite(&s, name) { $0.count == 1 ? make($0[0]) : nil } }
+        // int(7/2) and float(7), of numbers alone: ∫ is written int too.
+        for (name, kept) in [("int", "trunc"), ("float", "")] { rewrite(&s, name) { $0.count == 1 && $0[0].contains(where: \.isNumber) && !$0[0].contains(where: \.isLetter) ? "(\(kept)(\($0[0])))" : nil } }
         rewrite(&s, "pow") { $0.count == 2 ? "((\($0[0]))^(\($0[1])))" : nil }
         rewrite(&s, "logb") { $0.count == 2 ? "((\($0[0]))⒧(\($0[1])))" : nil }
         rewrite(&s, "clamp") { $0.count == 3 ? "(((\($0[0]))↓(\($0[2])))↑(\($0[1])))" : nil }

@@ -272,7 +272,7 @@ private func worked(_ ev: Evaluation) -> Details {
         if ["Undefined", "Too large", "Too small", "Too much to work out"].contains(line.exact) {
             d.steps.append(Step(label: line.exact == "Undefined" ? "Why there is no value" : "Why it is not shown", math: nil, note: line.approx))
         } else if !ev.value.isFinite {
-            d.steps.append(Step(label: "Using i² = −1", math: t(line.exact), note: line.approx))
+            d.steps += ComplexValue.inverseSteps(ev.expr) ?? [Step(label: "Using i² = −1", math: t(line.exact), note: line.approx)]
         } else if ev.expr.isNamedConstant {
             d.steps.append(Step(label: "Evaluating the constant", math: t(line.exact)))
         }

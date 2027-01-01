@@ -56,7 +56,7 @@ enum Solver {
 
 // MARK: - Expressions
 
-indirect enum Expr {
+indirect enum Expr: Equatable {
     // The terms of sums worked out for the value being worked out, against the most there may be.
     // overBudget says, once set, that some value was given up for that reason, so that the card can
     // say so and not that it is undefined.
@@ -74,23 +74,40 @@ indirect enum Expr {
     case apply(String, [Expr])                               // a function of several numbers: mean(2, 4, 9)
 
     // indices: the value of each sum's k while its terms are being worked out.
-    func eval(_ x: Double, _ indices: [String: Double] = [:]) -> Double {
+    func eval(_ x: Double, _ indices: [String: Double] = [:]) -> Double { worked(x, indices).value }
+
+    // Its value, and whether that is the infinity of 1/0, ln 0 or tan 90°, which have no value, and not that of 3⁷⁰⁰, only
+    // too large to be held. Left infinite, it marks where a curve has its asymptote; but nothing worked from it is a
+    // number, and 1/(1/0) is not 0.
+    private func worked(_ x: Double, _ indices: [String: Double]) -> (value: Double, isPole: Bool) {
         switch self {
-        case .num(let v), .constant(_, let v): return v
-        case .unknown: return x
-        case .index(let k): return indices[k] ?? .nan
-        case .neg(let e): return -e.eval(x, indices)
+        case .num(let v), .constant(_, let v): return (v, false)
+        case .unknown: return (x, false)
+        case .index(let k): return (indices[k] ?? .nan, false)
+        case .neg(let e):
+            let (v, isPole) = e.worked(x, indices)
+            return (-v, isPole)
         case .op(let o, let a, let b):
-            let l = a.eval(x, indices), r = b.eval(x, indices)
+            let (l, r) = (a.worked(x, indices), b.worked(x, indices)), v: Double
             switch o {
-            case "+": return added(l, r)
-            case "-": return added(l, -r)
-            case "*": return l * r
-            case "/": return l / r
-            default: return Binary.table[o]?.apply(l, r) ?? pow(l, r)
+            case "+": v = added(l.value, r.value)
+            case "-": v = added(l.value, -r.value)
+            case "*": v = l.value * r.value
+            case "/": v = l.value / r.value
+            default: v = Binary.table[o]?.apply(l.value, r.value) ?? pow(l.value, r.value)
             }
-        case .call(let f, let e): return Functions.apply(f, e.eval(x, indices))
-        case .apply(let f, let args): return Lists.apply(f, args.map { $0.eval(x, indices) })
+            if v.isInfinite { return (v, l.isPole || r.isPole || (o == "/" && r.value == 0) || (o == "^" && l.value == 0 && r.value < 0)) }
+            guard l.isPole || r.isPole else { return (v, false) }
+            // cot θ is kept as 1/tan θ, and is 0 at 90°.
+            if o == "/", case .call(let f, _) = b, ["tan", "tan°"].contains(f) { return (v, false) }
+            return (.nan, false)
+        case .call(let f, let e):
+            let inner = e.worked(x, indices), v = Functions.apply(f, inner.value)
+            if v.isInfinite { return (v, inner.isPole || (inner.value.isFinite && (Functions.hasPoles(f) || (f == "tgamma" && inner.value <= 0)))) }
+            return (inner.isPole ? .nan : v, false)
+        case .apply(let f, let args):
+            let inner = args.map { $0.worked(x, indices) }, isPole = inner.contains(where: \.isPole), v = Lists.apply(f, inner.map(\.value))
+            return v.isInfinite ? (v, isPole) : (isPole ? .nan : v, false)
         case .sum(let k, let from, let to, let body, let product):
             // Sums within sums are counted together: a hundred thousand terms in each of two is ten
             // thousand million in all, which is not worked out while typing. The count starts again at
@@ -109,34 +126,35 @@ indirect enum Expr {
                 var total = 0.0, quiet = 0, inner = indices, half = 0.0
                 let count = 200_000
                 for i in 0..<count {
-                    guard counted() else { return .nan }
+                    guard counted() else { return (.nan, false) }
                     inner[k] = start + Double(i)
                     let v = body.eval(x, inner)
-                    guard v.isFinite else { return .nan }
+                    guard v.isFinite else { return (.nan, false) }
                     total += v
                     quiet = abs(v) <= 1e-16 * max(abs(total), 1e-300) ? quiet + 1 : 0
-                    if quiet >= 8, i >= 20 { return total }
+                    if quiet >= 8, i >= 20 { return (total, false) }
                     if i == count / 2 - 1 { half = v }
                 }
                 // Terms still going down like 1/nᵖ: the rest is about the last term × n/(p − 1),
                 // less half of it; where p is not clearly above 1 the sum does not settle (Σ 1/n).
                 inner[k] = start + Double(count - 1)
                 let last = body.eval(x, inner), n = start + Double(count - 1)
-                guard last != 0, half / last > 0 else { return .nan }
+                guard last != 0, half / last > 0 else { return (.nan, false) }
                 let p = log(half / last) / log(2)
-                guard p > 1.2 else { return .nan }
-                return total + last * n / (p - 1) - last / 2
+                guard p > 1.2 else { return (.nan, false) }
+                return (total + last * n / (p - 1) - last / 2, false)
             }
-            guard let range = Expr.range(from.eval(x, indices), to.eval(x, indices)) else { return .nan }
+            guard let range = Expr.range(from.eval(x, indices), to.eval(x, indices)) else { return (.nan, false) }
             var total: Double = product ? 1 : 0
-            var inner = indices
+            var inner = indices, isPole = false
             for i in range {
-                guard counted() else { return .nan }
+                guard counted() else { return (.nan, false) }
                 inner[k] = Double(i)
-                let v = body.eval(x, inner)
+                let (v, pole) = body.worked(x, inner)
+                if pole { isPole = true }
                 total = product ? total * v : total + v
             }
-            return total
+            return total.isInfinite ? (total, isPole) : (isPole ? .nan : total, false)
         }
     }
 
@@ -181,7 +199,8 @@ indirect enum Expr {
         case .num, .constant, .unknown, .index: return nil
         case .neg(let a): return a.undefinedReason
         case .call(let f, let a):
-            if f == "log" || f == "ln", a.eval(0) == 0 { return "The logarithm of zero is not defined." }
+            if ["log", "ln", "lg", "lb"].contains(f), a.eval(0) == 0 { return "The logarithm of zero is not defined." }
+            if f == "atanh", abs(a.eval(0)) == 1 { return "The inverse hyperbolic tangent is defined only between −1 and 1." }
             if ["tan", "tan°"].contains(f), a.eval(0).isFinite, eval(0).isInfinite { return "The tangent is sine divided by cosine, and the cosine of this angle is 0." }
             return a.undefinedReason
         case .op(let o, let a, let b):
@@ -582,9 +601,14 @@ enum Functions {
                         "frac", "fib", "totient", "nextprime", "lg", "lb", "conj", "arg", "real", "imag", "sec", "csc", "cot", "cis",
                         "sech", "csch", "coth", "acot", "asec", "acsc", "erf", "erfc", "tgamma"] + Lists.names
 
+    // Those infinite at an angle or a number that is not: ln 0, tan 90°. (e¹⁰⁰⁰ is only too large.)
+    static func hasPoles(_ f: String) -> Bool {
+        ["ln", "log", "lg", "lb", "tan", "sec", "csc", "cot", "csch", "coth", "atanh"].contains(f.replacingOccurrences(of: "°", with: ""))
+    }
+
     static func apply(_ f: String, _ v: Double) -> Double {
         // sin° takes degrees and asin° gives them.
-        if f.hasSuffix("°") {
+        if f.utf8.last == 0xB0, f.hasSuffix("°") {   // its last byte first: this is asked millions of times for one curve
             let name = String(f.dropLast())
             return Angle.functions.contains(name) ? apply(name, v * .pi / 180) : apply(name, v) * 180 / .pi
         }
@@ -889,7 +913,7 @@ enum Memory {
     }
 }
 
-struct Equation {
+struct Equation: Equatable {
     var left: Expr
     var right: Expr
     var unknown: String
@@ -1706,7 +1730,18 @@ func solveNumerically(_ eq: Equation, _ name: String) -> Solution? {
 }
 
 // Every real root on -1000...1000, or nil when the equation is undefined all the way along.
+// The card, its working and the curve each ask for those of the same equation in turn, and sin 212x has twenty thousand
+// to be closed in on: what was found last is kept. It is the equation's own, degrees being written in it, but for the
+// taking of noise for zero, which is off while a limit is sampled.
 func numericRoots(_ eq: Equation) -> [Double]? {
+    if let last = lastRoots, last.equation == eq, last.snapped == snapsToZero { return last.roots }
+    let roots = searchedRoots(eq)
+    lastRoots = (eq, snapsToZero, roots)
+    return roots
+}
+nonisolated(unsafe) private var lastRoots: (equation: Equation, snapped: Bool, roots: [Double]?)?
+
+private func searchedRoots(_ eq: Equation) -> [Double]? {
     let f = { (x: Double) in eq.left.eval(x) - eq.right.eval(x) }
     var roots: [Double] = []
     var sawValue = false
@@ -1779,6 +1814,7 @@ func bisect(_ f: (Double) -> Double, _ a: Double, _ b: Double) -> Double {
     for _ in 0..<80 {
         let m = (a + b) / 2, fm = f(m)
         if fm == 0 { return m }
+        if m == a || m == b { break }   // no number is left between them
         if fa.sign == fm.sign { a = m; fa = fm } else { b = m }
     }
     return (a + b) / 2
@@ -1911,10 +1947,10 @@ func realRoots(_ p: Poly) -> [Double] {
 func gcd(_ a: Int, _ b: Int) -> Int { b == 0 ? abs(a) : gcd(b, a % b) }
 func lcm(_ a: Int, _ b: Int) -> Int { a / gcd(a, b) * b }
 
-// The fraction p/q (q up to 1000) a coefficient is, if it is one.
-func rational(_ x: Double) -> (Int, Int)? {
+// The fraction p/q (q up to 1000) a coefficient is, if it is one. Where only a smaller q will do, it is looked for no further.
+func rational(_ x: Double, upTo limit: Int = 1000) -> (Int, Int)? {
     guard x.isFinite, abs(x) < 1e7 else { return nil }
-    for q in 1...1000 {
+    for q in 1...limit {
         let p = (x * Double(q)).rounded()
         if abs(p / Double(q) - x) <= 1e-9 * max(1, abs(x)) { return (Int(p), q) }
     }

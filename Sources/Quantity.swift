@@ -187,7 +187,9 @@ extension Units {
     // time: 2h + 3m with nothing side by side may be algebra.
     static func clock(_ text: String) -> String? {
         let term = "([0-9]+(?:\\.[0-9]+)?)\\s*(days?|d|hours?|hrs?|h|minutes?|mins?|m|seconds?|secs?|s)(?![A-Za-z])"
-        guard text.range(of: "^\\s*[-+]?\\s*\(term)(?:\\s*(?:[-+]|,|and)?\\s*\(term))+\\s*$", options: .regularExpression) != nil,
+        // The space between two terms is read one way only (?>…): where it could be before the sign or after it, a
+        // long list that is no time at last was tried in twice as many ways for each term in it.
+        guard text.range(of: "^\\s*[-+]?\\s*\(term)(?:(?>\\s*(?:(?:[-+]|,|and)\\s*)?)\(term))+\\s*$", options: .regularExpression) != nil,
               text.range(of: "[0-9]\\s*(?:(?:d|h|hrs?|hours?)\\s*[0-9.]+\\s*m|m\\s*[0-9.]+\\s*s)(?![a-z])", options: .regularExpression) != nil else { return nil }
         return text.replacingOccurrences(of: "([0-9])\\s*(days?|d|hours?|hrs?|h|minutes?|mins?|seconds?|secs?|m|s)(?=\\s*(?:[-+,0-9]|and|$))\\s*", with: "$1 $2 ", options: .regularExpression)
             .replacingOccurrences(of: " m ", with: " min ").trimmingCharacters(in: .whitespaces)

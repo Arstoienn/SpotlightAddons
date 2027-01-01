@@ -136,11 +136,11 @@ final class KeyTap {
             let keys = Unmanaged<KeyTap>.fromOpaque(refcon!).takeUnretainedValue()
             // The system switches a tap off if it is slow, or on some input; put it back.
             if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
-                if keys.isOn, let tap = keys.tap { CGEvent.tapEnable(tap: tap, enable: true) }
+                DispatchQueue.main.async { if keys.isOn, let tap = keys.tap { CGEvent.tapEnable(tap: tap, enable: true) } }
                 return Unmanaged.passUnretained(event)
             }
             let held = event.flags.intersection([.maskCommand, .maskControl, .maskAlternate, .maskShift])
-            guard type == .keyDown, held.isEmpty, let key = Key(code: event.getIntegerValueField(.keyboardEventKeycode)), keys.take(key)
+            guard type == .keyDown, held.isEmpty, let key = Key(code: event.getIntegerValueField(.keyboardEventKeycode)), DispatchQueue.main.sync(execute: { keys.take(key) })
             else { return Unmanaged.passUnretained(event) }
             return nil
         }
@@ -148,7 +148,13 @@ final class KeyTap {
                                 eventsOfInterest: CGEventMask(1 << CGEventType.keyDown.rawValue), callback: callback,
                                 userInfo: Unmanaged.passUnretained(self).toOpaque())
         guard let tap else { return Log.note("keys could not be watched: no event tap") }
-        CFRunLoopAddSource(CFRunLoopGetMain(), CFMachPortCreateRunLoopSource(nil, tap, 0), .commonModes)
+        // On a thread of its own. On the main one a letter waited behind the working out of the card, and when the
+        // card then went and the tap with it, the letters after it reached Spotlight first: cso for cos.
+        let source = CFMachPortCreateRunLoopSource(nil, tap, 0)
+        let thread = Thread { CFRunLoopAddSource(CFRunLoopGetCurrent(), source, .commonModes); CFRunLoopRun() }
+        thread.name = "Keys"
+        thread.qualityOfService = .userInteractive
+        thread.start()
         Log.note("watching for Return, and the keys of a list, while the card is up")
     }
 }

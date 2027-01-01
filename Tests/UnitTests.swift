@@ -194,3 +194,64 @@ func countingTests() {
         workingCheck(!Prose.tidy(typed).contains("⒫") && !Prose.tidy(typed).contains("⒞"), "\(typed) was read as a choice: \(Prose.tidy(typed))")
     }
 }
+
+// What the pointer means by how fast it goes (Pace): each movement played at 120 looks a second.
+func paceTests() {
+    typealias Move = (seconds: Double, speed: CGFloat)
+    // Along a line, from x at the first; the card or the panel is the part of it from 0 to 600. When it was acted on, if it was.
+    func arrives(from x: CGFloat, _ moves: [Move], held: Bool = false) -> Double? {
+        var arrival = Pace.Arrival(), x = x, t = 0.0
+        for move in moves { for _ in 0..<Int((move.seconds * 120).rounded()) {
+            x += move.speed / 120; t += 1.0 / 120
+            if arrival.look(CGPoint(x: x, y: 0), inside: (0...600).contains(x), held: held, at: t) == .act { return t }
+        } }
+        return nil
+    }
+    func leaves(from x: CGFloat, _ moves: [Move], held: Bool = false) -> Double? {
+        var departure = Pace.Departure(), x = x, t = 0.0
+        for move in moves { for _ in 0..<Int((move.seconds * 120).rounded()) {
+            x += move.speed / 120; t += 1.0 / 120
+            if departure.look(CGPoint(x: x, y: 0), beyond: max(x - 600, -x, 0), held: held, ready: true, at: t) == .act { return t }
+        } }
+        return nil
+    }
+    workingCheck(arrives(from: -300, [(1, 1500)]) == nil, "a pointer crossing the card in a hurry opened it")
+    workingCheck(arrives(from: 0, Array(repeating: [(0.3, 1500), (0.3, -1500)], count: 4).flatMap { $0 }) == nil, "a pointer going to and fro over the card in a hurry opened it")
+    let stopped = arrives(from: -300, [(0.4, 1500), (0.5, 0)])
+    workingCheck(stopped.map { $0 > 0.4 && $0 < 0.5 } == true, "a pointer come to a stop on the card opened it at \(stopped ?? -1) s, and not within 0.1 s of stopping")
+    let slowed = arrives(from: -30, [(0.4, 150)])
+    workingCheck(slowed.map { $0 < 0.3 } == true, "a pointer going slowly over the card did not open it: \(slowed ?? -1)")
+    workingCheck(arrives(from: 300, [(0.5, 0)], held: true) == nil, "a pointer with its button held opened the card")
+    workingCheck(leaves(from: 500, [(0.15, 1800), (0.15, -1800), (0.4, 0)]) == nil, "a pointer out of the panel and back in a hurry closed it")
+    let gone = leaves(from: 560, [(0.1, 1800), (0.5, 0)])
+    workingCheck(gone.map { $0 < 0.2 } == true, "a pointer stopped outside the panel closed it at \(gone ?? -1) s, and not within 0.1 s of stopping")
+    let running = leaves(from: 590, [(1, 1500)])
+    workingCheck(running.map { $0 > 0.25 && $0 < 0.35 } == true, "a pointer gone for good in a hurry closed the panel at \(running ?? -1) s")
+    workingCheck(leaves(from: 598, [(0.05, 120), (0.15, 0), (0.05, -120), (0.5, 0)]) == nil, "a pointer that slipped over the edge and back closed the panel")
+    workingCheck(leaves(from: 590, [(1, 400)], held: true) == nil, "a drawing dragged past the edge closed the panel")
+    // Thrown to and fro as a hand does it, slowing to nothing at each turn: from the middle of the card to a place well above it.
+    func turning(_ times: Double, _ look: (CGPoint, Bool, Double) -> Pace.Verdict) -> Double? {
+        for i in 0..<480 {
+            let t = Double(i) / 120, y = 95 * (1 - cos(t * times * 2 * .pi))
+            if look(CGPoint(x: 0, y: y), y <= 30, t) == .act { return t }
+        }
+        return nil
+    }
+    for times in [4.0, 3, 2, 1.4, 1] {
+        var arrival = Pace.Arrival()
+        let opened = turning(times) { arrival.look($0, inside: $1, held: false, at: $2) }
+        workingCheck(opened == nil, "a pointer thrown up and down over the card \(times) times a second opened it as it turned, at \(opened ?? -1) s")
+    }
+    for times in [4.0, 3, 2] {   // slower than that, it is outside for long enough to have gone
+        var departure = Pace.Departure()
+        let closed = turning(times) { departure.look($0, beyond: $1 ? 0 : $0.y - 30, held: false, ready: true, at: $2) }
+        workingCheck(closed == nil || times == 2 && closed! >= Pace.Departure.long, "a pointer thrown out of the panel and back \(times) times a second closed it as it turned, at \(closed ?? -1) s")
+    }
+    // Brought to the card, slowing all the way to a stop at 0.25 s: it opens as the hand arrives, and does not wait for a rest.
+    var arrival = Pace.Arrival(), arrived: Double?
+    for i in 0..<120 where arrived == nil {
+        let t = Double(i) / 120, y = 190 * pow(1 - min(1, t / 0.25), 3)
+        if arrival.look(CGPoint(x: 0, y: y), inside: y <= 30, held: false, at: t) == .act { arrived = t }
+    }
+    workingCheck(arrived.map { $0 < 0.3 } == true, "a pointer brought to the card opened it at \(arrived ?? -1) s, and not within 0.05 s of arriving")
+}

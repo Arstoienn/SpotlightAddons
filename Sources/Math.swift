@@ -62,7 +62,29 @@ indirect enum Math: Equatable {
         // A command needs a space before a letter (\pi r), but none before a bracket or a script.
         s = s.replacingOccurrences(of: "(\\\\[A-Za-z]+) (?=[)\\]},;!.'|^_])", with: "$1", options: .regularExpression)
         s = s.replacingOccurrences(of: "\\{ ", with: "{").replacingOccurrences(of: " \\}", with: "}")
-        return Math.sizedBrackets(s.trimmingCharacters(in: .whitespaces))
+        return Math.sizedBrackets(Math.worded(s.trimmingCharacters(in: .whitespaces)))
+    }
+
+    // Words among the mathematics, x = 1 gives 6, are set as words, \text{ gives }: as letters they would be slanted and run
+    // together. mgh and PV are not words but products: a word has four letters, or is one of these. What LaTeX has a command
+    // for by itself, arg z, has it. A single word with = after it is the name of a value, and what is in quotation marks is
+    // kept to the letter: SHA-256("hello") is of hello.
+    private static func worded(_ s: String) -> String {
+        let short = "or|and|is|to|no|of|in|for|the|not|nor|has|are|rad|its|too|can|one|hex|red", word = "(?:[A-Za-z]{4,}|(?i:\(short)))(?![A-Za-z(])"
+        let run = "(?: ?(?<![A-Za-z0-9\\\\])(?:An? |[A-Za-z]-)?\(word)(?:(?:, | |-|; |: )(?:(?:an?|at|be|by|it) )*\(word))*[:.]?(?![A-Za-z0-9]) ?)"
+        let names = latexFunctions.filter { $0.count > 2 || $0 == "ln" }.joined(separator: "|")
+        guard let find = try? NSRegularExpression(pattern: "\"[^\"]*\"|\\\\(?:operatorname|begin|end|mathbb|mathrm|text)\\{[^{}]*\\}|\\\\[A-Za-z]+|(?<![A-Za-z0-9\\\\])(\(names))(?![A-Za-z(])|(\(run))") else { return s }
+        var out = s
+        for m in find.matches(in: s, range: NSRange(s.startIndex..., in: s)).reversed() {
+            guard let at = Range(m.range, in: out) else { continue }
+            if m.range(at: 1).location != NSNotFound { out.replaceSubrange(at, with: "\\" + out[at]) }
+            else if m.range(at: 2).location != NSNotFound {
+                let words = String(out[at]), name = words.trimmingCharacters(in: .whitespaces)
+                let isName = name.allSatisfy(\.isLetter) && out[at.upperBound...].first == "=" && (at.lowerBound == out.startIndex || " ,;".contains(out[out.index(before: at.lowerBound)]))
+                out.replaceSubrange(at, with: isName ? "\\mathrm{\(name)} " : "\\text{\(words)}")
+            }
+        }
+        return out
     }
 
     // Brackets round something tall (a fraction, a sum) grow with it: (\frac{1}{2})^{2} is
@@ -108,7 +130,8 @@ indirect enum Math: Equatable {
         "−": "-", "·": " \\cdot ", "×": " \\times ", "÷": " \\div ", "±": " \\pm ", "∓": " \\mp ",
         "≤": " \\le ", "≥": " \\ge ", "≠": " \\ne ", "≈": " \\approx ", "→": " \\to ", "⇒": " \\Rightarrow ",
         "∈": " \\in ", "∉": " \\notin ", "∪": " \\cup ", "∩": " \\cap ", "∧": " \\land ", "∨": " \\lor ", "¬": "\\lnot ",
-        "∞": "\\infty ", "∅": "\\emptyset ", "…": "\\ldots ", "%": "\\%", "°": "^{\\circ}",
+        "∫": "\\int ", "⊕": " \\oplus ", "↑": " \\uparrow ", "↓": " \\downarrow ", "↔": " \\leftrightarrow ", "≡": " \\equiv ", "⋯": " \\cdots ", "′": "'",
+        "#": "\\#", "&": "\\&", "$": "\\$", "∞": "\\infty ", "∅": "\\emptyset ", "…": "\\ldots ", "%": "\\%", "°": "^{\\circ}",
         "ℝ": "\\mathbb{R} ", "ℂ": "\\mathbb{C} ", "ℤ": "\\mathbb{Z} ", "ℕ": "\\mathbb{N} ", "ℚ": "\\mathbb{Q} ",
         "α": "\\alpha ", "β": "\\beta ", "γ": "\\gamma ", "δ": "\\delta ", "ε": "\\varepsilon ", "ζ": "\\zeta ",
         "η": "\\eta ", "θ": "\\theta ", "ι": "\\iota ", "κ": "\\kappa ", "λ": "\\lambda ", "μ": "\\mu ", "ν": "\\nu ",
@@ -118,6 +141,9 @@ indirect enum Math: Equatable {
     ]
     private static let superscripts: [Character: Character] = [
         "⁰": "0", "¹": "1", "²": "2", "³": "3", "⁴": "4", "⁵": "5", "⁶": "6", "⁷": "7", "⁸": "8", "⁹": "9", "⁻": "-", "⁺": "+",
+    ]
+    private static let subscripts: [Character: Character] = [
+        "₀": "0", "₁": "1", "₂": "2", "₃": "3", "₄": "4", "₅": "5", "₆": "6", "₇": "7", "₈": "8", "₉": "9", "₋": "-", "₊": "+", "ₙ": "n", "ₖ": "k", "ᵢ": "i", "ₘ": "m",
     ]
     // Names LaTeX has a command for; any other name before a bracket is an \operatorname.
     private static let latexFunctions: Set<String> = [
@@ -139,20 +165,34 @@ indirect enum Math: Equatable {
                 s.replaceSubrange(range, with: latexFunctions.contains(name) ? "\\\(name)" : "\\operatorname{\(name)}")
             }
         }
+        // 5√2/3, all of it above the line but the 3.
+        s = s.replacingOccurrences(of: "(?<![0-9.])([0-9]*)√([0-9]+)/([0-9]+)(?![0-9.])", with: "\\\\frac{$1\\\\sqrt{$2}}{$3}", options: .regularExpression)
         // 20/3 and 2π/3, where an answer is written on one line.
         s = s.replacingOccurrences(of: "(?<![0-9.A-Za-zπ)])([0-9]*\\.?[0-9]*π|[0-9]+(?:\\.[0-9]+)?)/([0-9]+(?:\\.[0-9]+)?)(?![0-9.])",
                                    with: "\\\\frac{$1}{$2}", options: .regularExpression)
         // √2 and √(x + 1), where a root is written on one line.
         s = s.replacingOccurrences(of: "√\\(([^()]*)\\)", with: "\\\\sqrt{$1}", options: .regularExpression)
         s = s.replacingOccurrences(of: "√([0-9A-Za-z.]+)", with: "\\\\sqrt{$1}", options: .regularExpression)
-        var out = ""
-        var raised = ""
-        for c in s {
-            if let digit = superscripts[c] { raised.append(digit); continue }
-            if !raised.isEmpty { out += "^{\(raised)}"; raised = "" }
-            out += latexSymbols[c] ?? String(c)
+        for (sign, index) in [("∛", 3), ("∜", 4)] {
+            s = s.replacingOccurrences(of: "\(sign)(?:\\(([^()]*)\\)|([0-9A-Za-z.]+))", with: "\\\\sqrt[\(index)]{$1$2}", options: .regularExpression)
         }
-        if !raised.isEmpty { out += "^{\(raised)}" }
+        var out = ""
+        var raised = "", lowered = "", quoted = false
+        func close() {
+            if !lowered.isEmpty { out += "_{\(lowered)}"; lowered = "" }
+            if !raised.isEmpty { out += "^{\(raised)}"; raised = "" }
+        }
+        for c in s {
+            if c == "\"" { quoted.toggle() }
+            if quoted { close(); out.append(c); continue }
+            if let digit = superscripts[c] { raised.append(digit); continue }
+            if let digit = subscripts[c] { lowered.append(digit); continue }
+            close()
+            // x̄, a letter and the line over it.
+            let parts = String(c).decomposedStringWithCanonicalMapping.unicodeScalars
+            out += latexSymbols[c] ?? (parts.count == 2 && parts.last?.value == 0x304 ? "\\bar{\(parts.first!)}" : String(c))
+        }
+        close()
         return out
     }
 

@@ -135,12 +135,6 @@ struct TrigSimplification {
             if q != 1 { t = .op("/", t, .num(Double(q))) }
             return c < 0 ? .neg(t) : t
         }
-        func sum(_ parts: [Expr]) -> Expr {
-            parts.dropFirst().reduce(parts[0]) { acc, t in
-                if case .neg(let inner) = t { return .op("-", acc, inner) }
-                return .op("+", acc, t)
-            }
-        }
 
         // One term.
         for b in bases {
@@ -176,7 +170,7 @@ struct TrigSimplification {
                     guard abs(det) > 1e-9 * max(1, a * d) else { continue }
                     let c1 = (ty * d - tz * b) / det, c2 = (a * tz - b * ty) / det
                     guard let n1 = nice(c1), let n2 = nice(c2), n1 != 0, n2 != 0, close([n1, n2], [u.values, v.values]) else { continue }
-                    consider(sum([term(n1, u.expr), term(n2, v.expr)]), terms: 2)
+                    consider(Expr.total([term(n1, u.expr), term(n2, v.expr)]), terms: 2)
                 }
             }
         }

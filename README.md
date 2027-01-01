@@ -3,7 +3,7 @@
 Type an equation into Spotlight and the answer appears on a glass card just above it, as you type,
 the way Spotlight's own calculator answers 2+2. The card first shows what was typed as it was
 understood, typeset, fractions stacked and the values given after it, and the answer beneath, so
-that a slip in what was typed is seen before the answer is trusted. Rest the pointer on the card and it grows into a
+that a slip in what was typed is seen before the answer is trusted. Bring the pointer to the card and it grows into a
 panel with the working, every solution and a graph; move the pointer off and it shrinks back.
 
 Opening Spotlight Add-ons itself, from Spotlight or Finder, opens the preferences; there is no second app.
@@ -118,8 +118,22 @@ A frequency table is two lists, the values and how often each comes: `mean([1,2,
 ### Lines of best fit
 
 `fit (1,2.1),(2,3.9),(3,6.2)`, three points or more by themselves, `fit [1,2,3],[2.1,3.9,6.2]`, or two columns pasted
-from a spreadsheet, `fit 1 2.1 2 3.9 3 6.2`, read in pairs. By least squares: the line, R² and r, the gradient and the
+from a spreadsheet, `fit 1 2.1 2 3.9 3 6.2`, read in pairs. While a value is still wanting, as in `fit 1,2,3`, the card says which. By least squares: the line, R² and r, the gradient and the
 intercept with their standard errors, and the points drawn with the line through them.
+A table copied with its headings needs no `fit` before it, in columns (`x y 1 3 2 5 3 6`) or in rows
+(`x 1 2 3 y 3 5 6`); headings of more than a letter, Time (s), are read where the table has its tabs, and name the axes.
+
+Beside it, the **exact fit**: the simplest curve through every point. A line is tried first; then the other curves
+with two constants, y = abˣ, y = axⁿ, y = a log x + b and y = a/x + b; then a quadratic, y = abˣ + c, a cubic and
+upwards, to degree 10. So `fit (1,2),(2,4),(3,8)` gives the line and y = 2ˣ. `exact fit …`, or `absolute fit …`, gives the
+curve first. It is worked in fractions and meets the points as they are typed, so that measurements, which are
+rounded, are usually met only by a polynomial.
+
+### Casts
+
+`(int) 7/2` is 3, by the rules of C and the languages after it: a cast is of what stands straight after it, and a whole
+number divided by a whole number loses its fraction. So `(int) 7.9/2.0` is 3.5, `(int)(7.9/2.0)` is 3 and `(float) 7/2`
+is 3.5. The types are `int`, `long`, `float` and `double`; the working gives each cast and each division. `int(7/2)` is 3 too.
 
 ### Uncertainties
 
@@ -147,7 +161,8 @@ the like. A date by itself is still left alone, and one such as 5/1/2027 is not 
 ### Complex numbers
 
 `i` stands by itself in a sum: `(1+2i)*(3-i)`, `i^2`, `e^(i*pi)`, `|3+4i|`, `conj(3+4i)`, `arg(1+i)`,
-`sqrt(-4)`, `ln(-1)`. In LaTeX: `(1+2i)(3-i)`, `e^{i\pi}`, `\overline{3+4i}`.
+`sqrt(-4)`, `ln(-1)`. So have the inverse functions of what no real angle has: `sin^-1(2)` is π/2 − 1.31696i, by the
+principal logarithm, arcsin z = −i ln(iz + √(1 − z²)), worked through in the panel. In LaTeX: `(1+2i)(3-i)`, `e^{i\pi}`, `\overline{3+4i}`.
 
 ### Matrices and vectors
 
@@ -367,7 +382,8 @@ hand; nonlinear ones (`x^2+y^2=25, x+y=7`) numerically, with simple values writt
   same; by itself that is factorised.
 - `sin(pi/4)`, `cos(210°)`, `tan(pi/3)`, `arcsin(1/2)`: an angle whose values are known exactly has the unit circle in the
   panel, with its radius, its sine and cosine as the sides of a triangle, and the one asked for in colour; a tangent is measured
-  on the line x = 1. Any other, `sin(1/2)`, has the curve with its point on it. `tan(pi/2)` is undefined, and the circle
+  on the line x = 1. Any other, `sin(1/2)`, has the curve with its point on it, and one function of another, `2sin(tan(4))`, the
+  curve of the whole, y = 2sin(tan x). `tan(pi/2)` is undefined, and the circle
   shows why.
 - `3+4i`, `|3+4i|`, `modulus(3+4i)`, `argument(1+i)`, `Re(3-4i)`, `conj(3+4i)`: the number on an Argand diagram, the line to it as long
   as its modulus, its argument the angle of that, and its real and imaginary parts the sides under it; what was asked for is
@@ -475,6 +491,9 @@ The top of the panel is the card itself, so opening it moves nothing. Below it:
   is lit, with the copy sign at its end: click it to copy it, as LaTeX or as it is shown (the
   Clipboard page says which; LaTeX unless changed), and right-click it for the other. The first line is what was typed, as
   it was read, so `(20/3)` copies as `\left(\frac{20}{3}\right)`: brackets round a fraction or a sum are drawn tall, and copied with `\left` and `\right`.
+- **Copying the whole of it**: *Copy Working*, at the end of the heading, copies what was typed, every step with its
+  name and note, and the answers. As LaTeX it is Markdown with the mathematics between `$$`, which Obsidian typesets when
+  it is pasted; as text, each line is as it is shown. Of astronomy it copies every page.
 - **Copying the answer**: the button at the end of the card copies the answer as a number,
   2.5 for `10/4` and for `4x=10`. So does Return, while the pointer rests on the card or the
   panel, and on a line of the working it copies that line; at any other time Return is Spotlight's.
@@ -511,6 +530,9 @@ The card and its panel keep to these throughout, so that every kind of answer re
 - **The answer is never the smallest thing on the card**: one too long for its line is said more shortly, or goes on two.
 - **Every line begins at the same place**, the typeset ones and the plain; what is under the answer adds to it and does not
   repeat it.
+- **The pointer is asked how fast it is going**: one in a hurry is on its way somewhere else, and neither opens a card it
+  crosses nor closes a panel it leaves; where it slows is where it was going, and that is answered at once. One thrown
+  to and fro is slow each time it turns round, but its speed is then changing fastest: it has to be slow and steady.
 - **Movement** never overshoots and can be turned round: the pointer brought back while the panel closes opens it again from
   where it is. A press shows as the button goes down. A graph let go of while still being dragged carries on and slows to
   a stop, and gives way at once when it is taken hold of.
@@ -541,7 +563,8 @@ opens on.
   whether an answer is exact where it can be (5/2, √5, π/6); whether a sum is shown first as a decimal (`10/4` gives
   2.5, with 5/2 beneath: the default) or as a fraction; whether a base is marked 0x, 0b, 0o; what the copy button and
   a line of the working copy; and whether Return copies while the pointer is on the card.
-- **Cards**: whether arithmetic with no equals sign has a card, as Spotlight's own calculator answers it too; a path
+- **Cards**: the appearance of the card and its panel, which is Spotlight's own as it is found to be, unless Classic (frosted
+  glass) or Siri (dark, clear glass with a lit edge) is chosen; whether arithmetic with no equals sign has a card, as Spotlight's own calculator answers it too; a path
   to a file, a command for Terminal (off at first), and whether Return types the command from anywhere; and
   Astronomy mode after `@`. Everything else that is mathematics always has its card.
 - **Constants**: g, G and c, each with its value, which may be typed over (g as 10), and a switch; under them,
@@ -569,6 +592,7 @@ list; every other key, and these at any other time, reach Spotlight untouched.
 ./build.sh --release   # packs it for a release on GitHub, as the updater expects it
 ./test.sh    # the solver's tests
 ./test.sh --booklets   # every question in Tests/booklets.json, from the IB formula and data booklets
+./test.sh --nonsense   # half-typed and mangled questions, for what crashes the solver or never ends; --seconds, --seed
 ./test.sh --fuzz   # questions made up at random, of 65 kinds, answers and working checked by SymPy; --seed, --count, --only
 ```
 

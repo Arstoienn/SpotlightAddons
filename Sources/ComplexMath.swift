@@ -10,7 +10,12 @@ struct Complex: Equatable {
     static func - (a: Complex, b: Complex) -> Complex { Complex(a.re - b.re + 0, a.im - b.im + 0) }
     static func * (a: Complex, b: Complex) -> Complex { Complex(a.re * b.re - a.im * b.im, a.re * b.im + a.im * b.re) }
     static func / (a: Complex, b: Complex) -> Complex {
-        let d = b.re * b.re + b.im * b.im
+        let d = b.re * b.re + b.im * b.im, size = max(abs(b.re), abs(b.im))
+        // Its square more or less than can be held: divided by its size first, and by what is left of it after.
+        if d.isInfinite || d < 1e-290, size.isFinite, size > 0, size != 1 {
+            let c = a / Complex(b.re / size, b.im / size)
+            return Complex(c.re / size, c.im / size)
+        }
         return Complex((a.re * b.re + a.im * b.im) / d, (a.im * b.re - a.re * b.im) / d)
     }
     var modulus: Double { hypot(re, im) }
@@ -40,6 +45,26 @@ struct Complex: Equatable {
         let large = (m / 2 + abs(z.re) / 2).squareRoot()
         if z.re >= 0 { return Complex(large, z.im / (2 * large)) }
         return Complex(abs(z.im) / (2 * large), z.im < 0 ? -large : large)
+    }
+
+    // arcsin z = −i ln(iz + √(1 − z²)), so that arcsin 2 is π/2 − 1.31696i. It is odd, and is taken of whichever of z and
+    // −z has the two added and not all but cancelling.
+    static func asin(_ z: Complex) -> Complex {
+        if z.im == 0, abs(z.re) <= 1 { return Complex(Foundation.asin(z.re)) }
+        if z.im > 0 || z.im == 0 && z.re < 0 { let w = asin(Complex(0 - z.re, 0 - z.im)); return Complex(0 - w.re, 0 - w.im) }
+        let turned = Complex(0 - z.im, z.re)
+        // Of a z so large that 1 is nothing beside its square, which may be more than can be held, √(1 − z²) is iz.
+        let w = z.modulus > 1e9 ? log(turned) + Complex(M_LN2) : log(turned + sqrt(Complex(1) - z * z))
+        return Complex(w.im, 0 - w.re)
+    }
+    static func acos(_ z: Complex) -> Complex {
+        z.im == 0 && abs(z.re) <= 1 ? Complex(Foundation.acos(z.re)) : Complex(.pi / 2) - asin(z)
+    }
+    // arctan z = (i/2)(ln(1 − iz) − ln(1 + iz)); of i and −i there is none.
+    static func atan(_ z: Complex) -> Complex {
+        if z.im == 0 { return Complex(Foundation.atan(z.re)) }
+        let w = log(Complex(1 + z.im, 0 - z.re)) - log(Complex(1 - z.im, z.re))
+        return Complex(0 - w.im / 2, w.re / 2)
     }
 }
 
@@ -72,6 +97,46 @@ struct ComplexValue {
         return ComplexValue(value: snapped(z), expr: expr)
     }
 
+    // What has no real value. An angle that is complex is measured in radians, whatever the settings measure angles in.
+    static func of(_ expr: Expr) -> ComplexValue? {
+        var e = expr
+        if case .call(let f, let a) = expr, f.hasSuffix("°"), Angle.givesAngle(f) != nil { e = .call(String(f.dropLast()), a) }
+        return evaluate(e).flatMap { $0.isFinite ? ComplexValue(value: snapped($0), expr: expr) : nil }
+    }
+
+    // The working of arcsin 2: by the logarithm that it is, a step to each operation.
+    static func inverseSteps(_ expr: Expr) -> [Step]? {
+        guard case .call(let called, let a) = expr, Angle.givesAngle(called) != nil, let z = evaluate(a), let found = of(expr), found.value.im != 0 else { return nil }
+        let name = called.replacingOccurrences(of: "°", with: "")
+        func written(_ z: Complex) -> String { ComplexValue(value: snapped(z), expr: .num(0)).text }
+        func bracketed(_ z: Complex) -> String { let s = written(z); return s.contains(" ") || s.hasPrefix("−") ? "(\(s))" : s }
+        let i = Complex(0, 1), one = Complex(1), function = name == "asin" ? "sine" : "cosine"
+        let last = Step(label: "Multiplying out", math: t("≈ " + written(found.value)), note: "A complex angle is measured in radians.")
+        if name == "atan" {
+            let (p, q) = (one - i * z, one + i * z)
+            return [Step(label: "Writing the arctangent with logarithms", math: row(t("arctan z = "), .fraction(t("i"), t("2")), t("(ln(1 − iz) − ln(1 + iz))")), note: nil),
+                    Step(label: "Substituting z = \(written(z))", math: row(t("= "), .fraction(t("i"), t("2")), t("(ln \(bracketed(p)) − ln \(bracketed(q)))"))),
+                    Step(label: "Taking the logarithms", math: row(t("= "), .fraction(t("i"), t("2")), t("(\(written(Complex.log(p))) − \(bracketed(Complex.log(q))))"))), last]
+        }
+        // The square root is added to iz, or where the two all but cancel, as for z = −2, divided into 1 with iz taken from
+        // it, which is the same. Of a z whose square is too large to be held, the root is iz itself, or −iz.
+        let adds = z.im < 0 || z.im == 0 && z.re > 0, under = one - z * z
+        let root = z.modulus > 1e9 ? (adds ? i * z : Complex(0) - i * z) : Complex.sqrt(under)
+        let sum = adds ? i * z + root : one / (root - i * z), log = Complex.log(sum), half = name == "acos"
+        let inside = under.isFinite ? written(under) : "1 − \(written(z).contains("×") || z.im != 0 || z.re < 0 ? "(\(written(z)))" : written(z))²"
+        // What is small beside the rest of it, and not what is small in itself: of 5×10⁻¹⁴i nothing is to be dropped.
+        func clean(_ x: Double) -> Double { abs(x) < 1e-12 * sum.modulus ? 0 : x }
+        let (re, im) = (clean(sum.re), clean(sum.im)), tiny = [re == 0 ? nil : decimal(re), im == 0 ? nil : decimal(im) + "i"].compactMap { $0 }
+        let added = sum.modulus < 1e-6 ? tiny.joined(separator: " + ").replacingOccurrences(of: "+ −", with: "− ") : ComplexValue(value: Complex(re, im), expr: .num(0)).text
+        func whole(_ s: Math) -> Math { half ? row(t("= "), .fraction(t("π"), t("2")), t(" + i"), s) : row(t("= −i"), s) }
+        return [Step(label: half ? "Writing the arccosine with a logarithm" : "Writing the arcsine as a logarithm",
+                     math: half ? row(t("arccos z = "), .fraction(t("π"), t("2")), t(" + i ln(iz + "), .root(t("1 − z²")), t(")")) : row(t("arcsin z = −i ln(iz + "), .root(t("1 − z²")), t(")")),
+                     note: z.im == 0 ? "No real angle has a \(function) of \(written(z)), since a \(function) lies from −1 to 1. The logarithm gives a complex one." : nil),
+                Step(label: "Substituting z = \(written(z))", math: whole(row(t(" ln(\(written(i * z)) + "), .root(t(inside)), t(")")))),
+                Step(label: "Adding the square root", math: whole(t(" ln \(added.contains(" ") || added.hasPrefix("−") ? "(\(added))" : added)"))),
+                Step(label: "Taking the logarithm", math: whole(t("(\(written(log)))"))), last]
+    }
+
     static func snapped(_ z: Complex) -> Complex {
         func s(_ x: Double) -> Double {
             if abs(x) < 1e-12 { return 0 }
@@ -99,7 +164,16 @@ struct ComplexValue {
             }
         case .call(let f, let a):
             guard let z = evaluate(a) else { return nil }
+            // sin° takes degrees and asin° gives them, as for a real number (Functions.apply).
+            if f.utf8.last == 0xB0, f.hasSuffix("°") {
+                let name = String(f.dropLast()), unit = Complex(.pi / 180)
+                if Angle.functions.contains(name) { return evaluate(.call(name, .op("*", a, .num(.pi / 180)))) }
+                return evaluate(.call(name, a)).map { $0 / unit }
+            }
             switch f {
+            case "asin": return Complex.asin(z)
+            case "acos": return Complex.acos(z)
+            case "atan": return z.re == 0 && abs(z.im) == 1 ? nil : Complex.atan(z)
             case "sqrt": return Complex.sqrt(z)
             case "exp": return Complex.exp(z)
             case "cis": return Complex.exp(Complex(0, 1) * z)
@@ -185,7 +259,7 @@ struct ComplexValue {
             let line = typeset(surd.expression, "")
             d.solutions = [row(t("= "), line)] + (isRational ? [] : [t("≈ " + decimals)])
         } else {
-            d.steps.append(Step(label: "Evaluating with i² = −1", math: t("= " + text)))
+            d.steps += ComplexValue.inverseSteps(expr) ?? [Step(label: "Evaluating with i² = −1", math: t("= " + text))]
         }
         if value.im != 0 {
             d.steps.append(Step(label: "Finding the modulus and the argument", math: t(polar),

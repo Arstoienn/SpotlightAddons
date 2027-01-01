@@ -35,6 +35,8 @@ struct ChromaticityDiagram: View {
     @State private var pose: GamutSolid.Pose?
     @State private var poseStart: GamutSolid.Pose?
     @State private var momentum = Momentum()
+    @State private var viewTurns = 0     // counts what is asked of the view, and of the colours, so that a glide
+    @State private var colourTurns = 0   // overtaken by it stops
     @State private var tips = 0
 
     // The spectral locus of the CIE 1931 2° observer: (wavelength in nm, x, y).
@@ -193,11 +195,13 @@ struct ChromaticityDiagram: View {
     }
 
     // A change made gently over a third of a second, the diagram drawn at each step: what is drawn on a
-    // canvas does not animate by itself.
-    private func glide(_ step: @escaping (Double) -> Void, done: @escaping () -> Void) {
+    // canvas does not animate by itself. It goes on for as long as nothing else has been asked of what it moves,
+    // and then leaves it where it is.
+    private func glide(while wanted: @escaping () -> Bool, _ step: @escaping (Double) -> Void, done: @escaping () -> Void) {
         let start = Date(), duration = Motion.reduced ? 0 : 0.35
         let timer = Timer(timeInterval: 1.0 / 120, repeats: true) { timer in
             MainActor.assumeIsolated {
+                guard wanted() else { return timer.invalidate() }
                 let t = min(1, duration > 0 ? Date().timeIntervalSince(start) / duration : 1)
                 step(1 - pow(1 - t, 3))
                 if t >= 1 { timer.invalidate(); done() }
@@ -209,7 +213,9 @@ struct ChromaticityDiagram: View {
     // Back to the colours as typed: each glides back along the straight line in x and y, its Y with it.
     private func backToTyped() {
         let from = currentInputs, fromShare = currentShare, to = diagram.inputs, toShare = diagram.share ?? fromShare
-        glide({ e in
+        colourTurns += 1
+        let mine = colourTurns
+        glide(while: { mine == colourTurns }, { e in
             inputs = zip(from, to).map { a, b in
                 let (p, q) = (a.xyY, b.xyY)
                 return RGBA(x: p.0 + (q.0 - p.0) * e, y: p.1 + (q.1 - p.1) * e, Y: p.2 + (q.2 - p.2) * e, a: a.a + (b.a - a.a) * e)
@@ -224,7 +230,9 @@ struct ChromaticityDiagram: View {
         func lerp(_ a: ClosedRange<Double>, _ b: ClosedRange<Double>, _ e: Double) -> ClosedRange<Double> {
             (a.lowerBound + (b.lowerBound - a.lowerBound) * e)...(a.upperBound + (b.upperBound - a.upperBound) * e)
         }
-        glide({ e in view = (lerp(fx, tx, e), lerp(fy, ty, e)) }, done: { view = nil })
+        viewTurns += 1
+        let mine = viewTurns
+        glide(while: { mine == viewTurns }, { e in view = (lerp(fx, tx, e), lerp(fy, ty, e)) }, done: { view = nil })
     }
     // The colour whose values are given below: the one clicked, else the result.
     private var focus: Int? {
@@ -263,7 +271,7 @@ struct ChromaticityDiagram: View {
                 ZStack(alignment: .topLeading) {
                     Canvas { context, _ in draw(&context, layout, scene) }
                         .allowsHitTesting(false)
-                    DiagramInput(press: { press($0, layout, scene) },
+                    DiagramInput(press: { viewTurns += 1; colourTurns += 1; press($0, layout, scene) },
                                  drag: { location, translation in drag(location, translation, layout, scene) },
                                  release: { dragging = nil; panStart = nil },
                                  zoom: { factor, point in zoom(factor, about: layout.xy(point)) },
@@ -278,7 +286,7 @@ struct ChromaticityDiagram: View {
             HStack(spacing: 12) {
                 if diagram.share != nil {
                     Text("A").font(.system(size: 11, weight: .semibold)).foregroundStyle(.secondary)
-                    Slider(value: Binding(get: { currentShare }, set: { share = $0 }), in: 0...1)
+                    Slider(value: Binding(get: { currentShare }, set: { colourTurns += 1; share = $0 }), in: 0...1)
                         .controlSize(.small)
                     Text("B").font(.system(size: 11, weight: .semibold)).foregroundStyle(.secondary)
                 }
@@ -311,6 +319,7 @@ struct ChromaticityDiagram: View {
 
     // The flat diagram tips over and the solid rises off it; and it lies down again the way it came.
     private func stand() {
+        viewTurns += 1
         view = nil
         pose = .above
         tip(to: .standing)
@@ -323,7 +332,7 @@ struct ChromaticityDiagram: View {
         // The short way round.
         from.turn = (from.turn - end.turn).remainder(dividingBy: 360) + end.turn
         let mine = tips
-        glide({ e in if mine == tips { pose = .between(from, end, e) } }, done: { if mine == tips { pose = end; done() } })
+        glide(while: { mine == tips }, { e in pose = .between(from, end, e) }, done: { pose = end; done() })
     }
     private func look(zoom k: Double) {
         momentum.stop()
@@ -341,6 +350,7 @@ struct ChromaticityDiagram: View {
 
     // About the point given, which stays where it is; from the whole diagram in to a span of 0.005.
     private func zoom(_ factor: Double, about point: (Double, Double)) {
+        viewTurns += 1
         let (xs, ys) = shownView
         let height = ys.upperBound - ys.lowerBound
         let f = min(max(factor, 0.005 / height), 1.6 / height)
