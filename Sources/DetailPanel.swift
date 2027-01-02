@@ -943,8 +943,11 @@ struct DetailContent: View {
         let foot = 8 + (d.draft == nil ? 0 : CommandBar.room)      // clear of the command along the foot
         return VStack(alignment: .leading, spacing: 0) {
             VStack(alignment: .leading, spacing: 0) {
-                CardFace(answer: answer, showInput: !expanded)
-                if answer.isAstronomy {
+                if let order = answer.activity {
+                    ActivityFace(order: order, hint: answer.solution.approx, rows: answer.shownRows, open: expanded, panel: true)
+                } else { CardFace(answer: answer, showInput: !expanded) }
+                if answer.activity != nil {
+                } else if answer.isAstronomy {
                     if expanded { AstronomyWorkingView(answer: answer, details: d, shown: shown) }
                 } else {
                     standardWorking
@@ -955,7 +958,7 @@ struct DetailContent: View {
             Spacer(minLength: 14)
             HStack {
                 // Under all that it copies, and in a place of its own: no line of the working is under it.
-                if let written = d.written(notes: answer.notes) { WholeCopy(copy: LineCopy(written)) }
+                if answer.activity == nil, let written = d.written(notes: answer.notes) { WholeCopy(copy: LineCopy(written)) }
                 Spacer()
                 SettingsButton()
             }

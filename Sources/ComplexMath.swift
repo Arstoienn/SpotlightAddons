@@ -246,20 +246,19 @@ struct ComplexValue {
     var solution: Solution {
         let z = value
         if let surd, !isRational { return Solution(exact: "= " + typeset(surd.expression, "").plain, approx: z.im == 0 ? "≈ " + decimals : polar) }
-        // Cut short, it is not equal to it: ≈ 62.7697i.
-        let cut = text.contains(".") && !(shownWhole(z.re) && shownWhole(z.im))
-        if z.im == 0 { return Solution(exact: (cut ? "≈ " : "= ") + text, approx: nil) }
-        return Solution(exact: (cut ? "≈ " : "= ") + text, approx: polar)
+        return Solution(exact: signed, approx: z.im == 0 ? nil : polar)
     }
+    // Cut short, it is not equal to it: ≈ 62.7697i.
+    var signed: String { (text.contains(".") && !(shownWhole(value.re) && shownWhole(value.im)) ? "≈ " : "= ") + text }
 
     var details: Details {
-        var d = Details(name: "", equation: typeset(expr, ""), steps: [], solutions: [t("= " + text)], note: nil, f: { _ in .nan }, roots: [])
+        var d = Details(name: "", equation: typeset(expr, ""), steps: [], solutions: [t(signed)], note: nil, f: { _ in .nan }, roots: [])
         if let surd, let (steps, _) = ExactWorking.steps(expr) {
             d.steps = steps
             let line = typeset(surd.expression, "")
             d.solutions = [row(t("= "), line)] + (isRational ? [] : [t("≈ " + decimals)])
         } else {
-            d.steps += ComplexValue.inverseSteps(expr) ?? [Step(label: "Evaluating with i² = −1", math: t("= " + text))]
+            d.steps += ComplexValue.inverseSteps(expr) ?? ImaginaryAngle.steps(expr) ?? [Step(label: "Evaluating with i² = −1", math: t(signed))]
         }
         if value.im != 0 {
             d.steps.append(Step(label: "Finding the modulus and the argument", math: t(polar),
@@ -267,6 +266,7 @@ struct ComplexValue {
             d.solutions.append(t(polar))
         }
         d.argand = Argand(self)
+        d.graph = ImaginaryAngle.graph(expr)
         return d
     }
 

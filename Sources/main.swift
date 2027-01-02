@@ -433,7 +433,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func worked() -> (answer: CardText, details: Details)? {
-        guard Freeze.begins(text), let answer = CardText.of(text), answer.activity == nil, let details = Solver.details(text) else { return nil }
+        guard Freeze.begins(text), let answer = CardText.of(text), let details = answer.activity == nil ? Solver.details(text) : Activity.lookup(text)?.details else { return nil }
         return (answer, details)
     }
 

@@ -162,7 +162,8 @@ the like. A date by itself is still left alone, and one such as 5/1/2027 is not 
 
 `i` stands by itself in a sum: `(1+2i)*(3-i)`, `i^2`, `e^(i*pi)`, `|3+4i|`, `conj(3+4i)`, `arg(1+i)`,
 `sqrt(-4)`, `ln(-1)`. So have the inverse functions of what no real angle has: `sin^-1(2)` is π/2 − 1.31696i, by the
-principal logarithm, arcsin z = −i ln(iz + √(1 − z²)), worked through in the panel. In LaTeX: `(1+2i)(3-i)`, `e^{i\pi}`, `\overline{3+4i}`.
+principal logarithm, arcsin z = −i ln(iz + √(1 − z²)), worked through in the panel. The sine, cosine or tangent of an imaginary angle is worked as the hyperbolic one it is, sin(iy) = i sinh y, with that curve and the
+point on it, `sin(2i)` or `sin(2deg i)`; and of an angle with a real part too, `sin(1+2i)`, by its two parts. In LaTeX: `(1+2i)(3-i)`, `e^{i\pi}`, `\overline{3+4i}`.
 
 ### Matrices and vectors
 
@@ -400,9 +401,13 @@ hand; nonlinear ones (`x^2+y^2=25, x+y=7`) numerically, with simple values writt
 - `japan`, `日本`, `uk` or `country jpn` gives a country or territory: where it is, on the same map and to its whole extent, its
   name there, the time now, its currency and its code. `country gui` lists what fits, and Tab completes it. All but the map is
   from macOS itself; Apple’s Maps is asked where the country is when the panel is opened.
-- `top` shows what this Mac is busy with, counted anew each second and added up by app; `top memory` puts what uses the most
-  memory first. It is macOS’s own `top` that counts, from when the card comes up until it goes. `> top` shows the same where
-  lines for Terminal are turned on, and Return types it there as ever.
+- `top` shows what this Mac is busy with, counted anew each second and added up by app, a program kept inside an app that is not open, as the Swift compiler is in Xcode, going by its own name; `top memory` or `vram` puts what uses the most
+  memory first. It is macOS’s own `top` that counts, from when the card comes up until it goes. Beneath the total is the whole memory as one
+  rectangle, cut into what the graphics processor has in use, what everything else has, and what is free: Apple silicon has one memory for both, and no VRAM apart. macOS
+  gives the graphics figure for the whole Mac only, and not for each app. `> top` shows the same where
+  lines for Terminal are turned on, and Return types it there as ever. The card has only names and figures. Opened, it
+  lists twenty, each with its PID, its processes, threads and the processor time it has had; the app it is at work for, as WebKit is
+  for Safari; and, of what is part of macOS, what its manual calls it. A click on one copies its PID.
 - `brew ffmpeg` says what a [Homebrew](https://brew.sh) package is and gives the command for it: to install it, to bring it up to
   date, or, on a Mac without Homebrew, to install that first; where another package already provides the command, it says
   which. In the panel are what it is, its form, and the options people do use, with a line on each and a switch as a logic

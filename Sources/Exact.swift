@@ -189,7 +189,10 @@ enum Number: CustomStringConvertible {
     // be any number, as in a binomial expansion with n = 1/2; r must be whole and not below nought.
     static func falling(_ n: Number, _ r: Int) -> Number {
         var result = Number(1)
-        for i in 0..<r { result = result * (n - Number(i)) }
+        for i in 0..<r {
+            guard result.isExact else { return .approx((i..<r).reduce(result.double) { $0 * (n.double - Double($1)) }) }
+            result = result * (n - Number(i))
+        }
         return result
     }
 
@@ -201,8 +204,21 @@ enum Number: CustomStringConvertible {
         var r = k.top
         if let m = n.rational, m.isWhole, m.top >= 0, m.top >= r { r = Swift.min(r, m.top - r) }
         var result = Number(1)
-        for i in 0..<r { result = result * (n - Number(i)) / Number(i + 1) }
+        for i in 0..<r {
+            // A decimal once, it is one to the end.
+            guard result.isExact else { return .approx(result.double * rest(n.double, i, r)) }
+            result = result * (n - Number(i)) / Number(i + 1)
+            if result.isZero { break }          // a whole n below r: nought, whatever is left
+        }
         return result
+    }
+
+    // (n − i)⋯(n − r + 1) over (i + 1)⋯r. Where there are hundreds of factors, by Γ: 3 = C(n, 9372) asks for this at
+    // thousands of n. Of a whole n they are multiplied all the same, as Γ may have no value there.
+    static func rest(_ n: Double, _ i: Int, _ r: Int, byGamma: Bool = true) -> Double {
+        guard byGamma, r - i > 200, n != n.rounded() else { return (i..<r).reduce(1) { $0 * (n - Double($1)) / Double($1 + 1) } }
+        let (a, s) = lgamma(n - Double(i) + 1), (b, t) = lgamma(n - Double(r) + 1)
+        return Double(s * t) * exp(a - b + lgamma(Double(i) + 1).0 - lgamma(Double(r) + 1).0)
     }
 
     // P(n, r) = n(n − 1)⋯(n − r + 1). Nil where r is not whole or is below nought.

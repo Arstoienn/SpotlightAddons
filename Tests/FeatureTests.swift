@@ -361,11 +361,43 @@ func featureTests() {
     (Addresses.interfaces, Addresses.used, Addresses.transport) = (network, sent, carry)
 
     // What top says of the Mac, added up by app.
-    let said = "Processes: 5 total, 2 running, 3 sleeping, 90 threads \n2026/12/30 03:33:56\nLoad Avg: 2.37, 3.36, 4.07 \nCPU usage: 5.52% user, 6.32% sys, 88.16% idle \nPhysMem: 14G used (2692M wired, 3578M compressor), 1705M unused.\n\nPID    COMMAND          %CPU MEM  \n10     Chat Helper (Ren 20.5 380M+\n11     Chat             4.5  1G-\n12     mds_stores       30.0 1024K \n0      kernel_task      8.1  69M  \n99     top              9.0  9M  \n"
+    let said = "Processes: 5 total, 2 running, 3 sleeping, 90 threads \n2026/12/30 03:33:56\nLoad Avg: 2.37, 3.36, 4.07 \nCPU usage: 5.52% user, 6.32% sys, 88.16% idle \nPhysMem: 14G used (2692M wired, 3578M compressor), 1705M unused.\n\nPID    COMMAND          %CPU MEM   TIME     #TH  USER \n10     Chat Helper (Ren 20.5 380M+ 01:02.50 12/1 me\n11     Chat             4.5  1G- 10:00:03 30 me\n12     mds_stores       30.0 1024K 00:15.81 1 root\n0      kernel_task      8.1  69M 07:43:19 641/8 root\n99     top              9.0  9M 00:00.32 1/1 root\n"
     let count = Activity.read(said, without: 99) { [10: "/Applications/Chat.app/Contents/Frameworks/Chat Helper.app/Contents/MacOS/Chat Helper", 11: "/Applications/Chat.app/Contents/MacOS/Chat", 12: "/usr/libexec/mds_stores"][$0] }
     workingCheck(count.map { abs($0.cpu - 11.84) < 1e-9 && $0.used == 14 * 1_073_741_824 && $0.unused == 1705 * 1_048_576 } == true, "what is in use is read otherwise: \(String(describing: count))")
-    workingCheck(count?.busiest(.cpu, 3).map(\.name) == ["mds_stores", "Chat", "kernel_task"] && count?.busiest(.memory, 1).first == .init(id: "/Applications/Chat.app", name: "Chat", app: "/Applications/Chat.app", cpu: 25, memory: 1404 * 1_048_576, processes: 2), "the busiest are \(count?.busiest(.cpu, 9) ?? [])")
+    workingCheck(count?.busiest(.cpu, 3).map(\.name) == ["mds_stores", "Chat", "kernel_task"] && count?.busiest(.memory, 1).first == .init(id: "/Applications/Chat.app", name: "Chat", app: "/Applications/Chat.app", cpu: 25, memory: 1404 * 1_048_576, processes: 2, pid: 11, threads: 42, time: 36065.5, user: "me"), "the busiest are \(count?.busiest(.cpu, 9) ?? [])")
     workingCheck(Activity.read("Processes: 5 total", place: { _ in nil }) == nil, "half a count is taken for one")
+    // The thousands of factors of a choice, at once once they are a decimal; exact as long as they can be.
+    let began = Date()
+    _ = Solver.solve("3=C(n,9372)")
+    workingCheck(Date().timeIntervalSince(began) < 2, "3=C(n,9372) took \(Date().timeIntervalSince(began)) s")
+    workingCheck(Number.choose(Number(1000), 500).map { abs($0.double / 2.702882409454366e299 - 1) < 1e-9 } == true && Number.choose(Number(30), 15)?.isExact == true, "C(1000, 500) is \(String(describing: Number.choose(Number(1000), 500)))")
+
+    for (n, r) in [(3.7, 500), (-2.25, 900), (812.5, 640), (-1.114, 9372), (250.001, 249)] {
+        let (quick, long) = (Number.rest(n, 3, r), Number.rest(n, 3, r, byGamma: false))
+        workingCheck(quick == long || abs(quick / long - 1) < 1e-8, "the factors of C(\(n), \(r)) come to \(quick), and multiplied to \(long)")
+    }
+
+    workingCheck(abs(Number.rest(9372.3, 3, 9372) / 1.26267090991e-10 - 1) < 1e-8, "the factors of C(9372.3, 9372), whose product is too large before it is small, come to \(Number.rest(9372.3, 3, 9372))")
+
+    // What is said of each: whom it is at work for, what its manual calls it, and its figures.
+    let book = Activity.manual
+    Activity.manual = { $0 == "mds_stores" ? ".Dt MDS 8\n.Nd metadata server.\n" : nil }
+    let told = Activity.read(said, without: 99, place: { [10: "/opt/tool/helper", 11: "/Applications/Chat.app/Contents/MacOS/Chat", 12: "/usr/libexec/mds_stores"][$0] }, client: { $0 == 10 ? 11 : nil })?.programs ?? []
+    func line(_ name: String) -> String { told.first { $0.name == name }.map { "\(Activity.about($0) ?? "-") | \(Activity.facts($0))" } ?? "none" }
+    workingCheck(line("helper") == "For Chat | PID 10 · 12 threads · CPU time 1:02", "of a helper it says \(line("helper"))")
+    workingCheck(line("mds_stores") == "Metadata server | PID 12 · root · 1 thread · CPU time 0:15", "of mds_stores it says \(line("mds_stores"))")
+    workingCheck(line("kernel_task") == "Part of macOS | PID 0 · root · 641 threads · CPU time 7:43:19", "of the kernel it says \(line("kernel_task"))")
+    workingCheck(line("Chat") == "- | PID 11 · 30 threads · CPU time 10:00:03", "of an app it says \(line("Chat"))")
+    Activity.manual = book
+    // The compiler is in Xcode: its own while Xcode is not open, and Xcode's while it is. The Simulator in there is an app itself.
+    let xcode = "/Applications/Xcode.app", tools = [10: xcode + "/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/swift-frontend", 11: xcode + "/Contents/Developer/Applications/Simulator.app/Contents/MacOS/Simulator"]
+    workingCheck(Set(Activity.read(said) { tools[Int($0)] }?.programs.map(\.name) ?? []).isSuperset(of: ["swift-frontend", "Simulator"]), "what is kept in Xcode is called Xcode, which is not open")
+    let inXcode = Activity.read(said) { $0 == 12 ? xcode + "/Contents/MacOS/Xcode" : tools[Int($0)] }?.programs.filter { $0.name == "Xcode" }
+    workingCheck(inXcode?.first?.processes == 3, "with Xcode open, what it runs is not its own: \(inXcode ?? [])")
+    var shared = count
+    shared?.graphics = Activity.graphics(["In use system memory": 512 * 1_048_576, "Alloc system memory": 3_740_942_336])
+    workingCheck(shared?.graphics == 512 * 1_048_576 && shared?.other == 13.5 * 1_073_741_824 && count?.other == nil && Activity.graphics([:]) == nil, "the graphics processor's memory is \(String(describing: shared?.graphics)), and the rest \(String(describing: shared?.other))")
+    workingCheck(Activity.asked("vram") == .memory && Activity.asked("top vram") == .memory, "vram is not asked for")
     let lines = UserDefaults.standard.object(forKey: "commands")
     UserDefaults.standard.set(true, forKey: "commands")
     workingCheck(Activity.asked("top") == .cpu && Activity.asked("top memory") == .memory && Activity.asked("> top") == .cpu && Activity.asked(">top") == .cpu && Solver.solve("top") != nil && Command.of("> top")?.line == "top", "top is not asked for")
@@ -571,6 +603,33 @@ func featureTests() {
             workingCheck((again - z).modulus < (name == "atan" ? 1e-4 : 1e-9) * max(1, z.modulus * (name == "atan" ? z.modulus : 1)), "\(back) of \(name) \(z) is \(again)")
         }
     }
+
+    // The sine of an imaginary angle is a hyperbolic one: the working says so, and the curve is that.
+    for (typed, line, curve, x, y) in [("sin(2degi)", "sin(2i°) = i sinh(π/90)", "y = sinh x", Double.pi / 90, sinh(Double.pi / 90)), ("sin(2i)", "sin(2i) = i sinh(2)", "y = sinh x", 2, sinh(2.0)), ("cos(-2i)", "cos(−2i) = cosh(−2)", "y = cosh x", -2, cosh(2.0)),
+                                       ("tan(2i)", "tan(2i) = i tanh(2)", "y = tanh x", 2, tanh(2.0)), ("sinh(2i)", "sinh(2i) = i sin(2)", "y = sin x", 2, sin(2.0)), ("cosh(100i)", "cosh(100i) = cos(100)", "y = cos x", 100, cos(100.0)),
+                                       ("sin(sqrt(-4))", "sin(√−4) = i sinh(2)", "y = sinh x", 2, sinh(2.0)), ("3sin(2i)+1", "sin(2i) = i sinh(2)", "y = sinh x", 2, sinh(2.0))] {
+        let d = Solver.details(typed), g = d?.graph, p = g?.points.first
+        workingCheck(d?.steps.contains { $0.math?.plain == line } == true, "\(typed) is worked as \(d?.steps.map { $0.math?.plain ?? "" } ?? [])")
+        workingCheck(g?.curves.first?.label.plain == curve && p.map { abs($0.x - x) < 1e-12 && abs($0.y - y) < 1e-12 } == true && g?.frame.map { $0.x.contains(x) && $0.y.contains(y) } == true, "\(typed) is not on its curve: \(g?.curves.first?.label.plain ?? "no graph")")
+    }
+    // With a real part as well, by both its parts; and each identity against the value it is given for.
+    for (typed, line) in [("sin(1+2i)", "sin(1 + 2i) = sin(1)cosh(2) + i cos(1)sinh(2)"), ("cos(pi/3+i)", "cos(π/3 + i) = cos(π/3)cosh(1) − i sin(π/3)sinh(1)"), ("tan(1+i)", "tan(1 + i) = (sin(2) + i sinh(2))/(cos(2) + cosh(2))"), ("sinh(1+2i)", "sinh(1 + 2i) = sinh(1)cos(2) + i cosh(1)sin(2)"), ("cosh(1+2i)", "cosh(1 + 2i) = cosh(1)cos(2) + i sinh(1)sin(2)")] {
+        let d = Solver.details(typed)
+        workingCheck(d?.steps.contains { $0.math?.plain == line } == true && d?.graph == nil && d?.argand != nil, "\(typed) is worked as \(d?.steps.map { $0.math?.plain ?? "" } ?? [])")
+    }
+    for (x, y) in [(1.0, 2.0), (-0.7, 0.4), (2.5, -3)] {
+        let z = Expr.op("+", .num(x), .op("*", .num(y), .index("i")))
+        for (f, known) in [("sin", Complex(sin(x) * cosh(y), cos(x) * sinh(y))), ("cos", Complex(cos(x) * cosh(y), -sin(x) * sinh(y))), ("sinh", Complex(sinh(x) * cos(y), cosh(x) * sin(y))), ("cosh", Complex(cosh(x) * cos(y), sinh(x) * sin(y))),
+                           ("tan", Complex(sin(2 * x), sinh(2 * y)) / Complex(cos(2 * x) + cosh(2 * y)))] {
+            workingCheck(ComplexValue.evaluate(.call(f, z)).map { ($0 - known).modulus < 1e-10 * max(1, known.modulus) } == true, "\(f)(\(x) + \(y)i) is not what its working gives")
+        }
+    }
+    for typed in ["sin(2degi)", "tan(1+i)", "sin(1+2i)", "cosh(1+2i)"] {
+        let said = Solver.details(typed)?.steps.compactMap { $0.math?.latex }.joined(separator: " ") ?? ""
+        workingCheck(!said.isEmpty && said.range(of: "(?<![a-z\\\\])(sin|cos|tan)", options: .regularExpression) == nil, "\(typed) is copied with functions that are only letters: \(said)")
+    }
+    workingCheck(Solver.details("sin(i*pi)")?.steps.first?.label.hasPrefix("Expressing") == true, "i·π is worked out to be πi")
+    workingCheck(Solver.details("e^(i*pi)")?.graph == nil && Solver.details("3+4i")?.graph == nil && Solver.details("sin(2deg)")?.graph?.curves.first?.label.plain == "y = sin x°", "what has no imaginary angle has the curve of one")
 
     // A curve that goes up and down without end: each frame of it followed every one, a hundred and twenty thousand points.
     for inside in [4.0, 1] {

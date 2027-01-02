@@ -1,4 +1,5 @@
 import Foundation
+import IOKit
 import Observation
 
 // What this Mac is busy with, as it happens: top, > top, top memory. It is macOS's own top that says, which may see
@@ -13,9 +14,17 @@ struct Activity: Equatable {
         var cpu: Double         // in hundredths of one core, as top and Activity Monitor count
         var memory: Double      // bytes
         var processes: Int
+        var pid: Int32 = 0           // the app's own, and of what is no app the busiest of them
+        var threads = 0
+        var time = 0.0               // seconds of a processor it has had since it was started
+        var user = ""
+        var clients: [String] = []   // the apps it is at work for, as Safari is whose pages WebKit draws
+        var isSystem = false
     }
     var cpu: Double             // of all the cores, in hundredths
     var used: Double, unused: Double
+    var graphics: Double? = nil // of what is used, the graphics processor's: a Mac has one memory for both
+    var other: Double? { graphics.map { max(0, used - $0) } }
     var programs: [Program]
 
     func busiest(_ order: Order, _ most: Int) -> [Program] {
@@ -34,7 +43,7 @@ struct Activity: Equatable {
         }
         switch text {
         case "top", "top cpu", "cpu usage": return .cpu
-        case "top memory", "top mem", "top ram", "memory usage", "ram usage": return .memory
+        case "top memory", "top mem", "top ram", "memory usage", "ram usage", "vram", "top vram", "vram usage", "gpu memory": return .memory
         default: return nil
         }
     }
@@ -51,36 +60,101 @@ struct Activity: Equatable {
         return n * pow(1024, Double("BKMGT".distance(from: "BKMGT".startIndex, to: i)))
     }
 
-    // One count, whole. place is where the program of a number is; without is the number of the top that is asked.
-    static func read(_ text: String, without: Int32 = -1, place: (Int32) -> String?) -> Activity? {
+    // What the graphics processor has in use, as its driver says; not "Alloc", which is also what is only set aside for it.
+    // Of no one app can it be said: what is drawn for it is largely held by the window server, which may not be asked.
+    static func graphics(_ statistics: [String: Any]) -> Double? { (statistics["In use system memory"] as? NSNumber)?.doubleValue }
+    static func graphicsNow() -> Double? {
+        let service = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("IOAccelerator"))
+        guard service != 0 else { return nil }
+        defer { IOObjectRelease(service) }
+        return (IORegistryEntryCreateCFProperty(service, "PerformanceStatistics" as CFString, kCFAllocatorDefault, 0)?.takeRetainedValue() as? [String: Any]).flatMap(graphics)
+    }
+
+    // 00:15.81, 14:48:23.
+    static func seconds(_ s: some StringProtocol) -> Double { s.split(separator: ":").reduce(0) { $0 * 60 + (Double($1) ?? 0) } }
+    // 0:15, 14:48:23.
+    static func clock(_ seconds: Double) -> String {
+        let s = Int(seconds)
+        return s < 3600 ? String(format: "%d:%02d", s / 60, s % 60) : String(format: "%d:%02d:%02d", s / 3600, s / 60 % 60, s % 60)
+    }
+
+    // What a program is: whom it is at work for, or what its manual calls it, or at the least that it is of macOS.
+    nonisolated(unsafe) static var manual: (String) -> String? = { name in
+        ["1", "8"].lazy.compactMap { try? String(contentsOfFile: "/usr/share/man/man\($0)/\(name).\($0)", encoding: .utf8) }.first
+    }
+    static let ofSystem = "Part of macOS"
+    nonisolated(unsafe) private static var described: [String: String] = [:]
+    static func about(_ p: Program) -> String? {
+        if !p.clients.isEmpty { return "For " + p.clients.sorted().prefix(2).joined(separator: ", ") + (p.clients.count > 2 ? " and \(p.clients.count - 2) more" : "") }
+        guard p.isSystem else { return nil }
+        if let had = described[p.id] { return had }
+        let said = p.id.contains("/") ? nil : manual(p.id).flatMap(title)
+        described[p.id] = said ?? ofSystem
+        return described[p.id]
+    }
+    // .Nd Daemon and LaunchAgent that performs trust evaluations
+    static func title(_ manual: String) -> String? {
+        guard let line = manual.split(separator: "\n").first(where: { $0.hasPrefix(".Nd ") }) else { return nil }
+        let s = line.dropFirst(4).trimmingCharacters(in: CharacterSet(charactersIn: " \"."))
+        return s.isEmpty || s.contains("\\") ? nil : s.prefix(1).uppercased() + s.dropFirst()
+    }
+    static func facts(_ p: Program, user: Bool = true) -> String {
+        ["PID \(p.pid)", p.processes > 1 ? "\(p.processes) processes" : nil, user && p.isSystem && p.processes == 1 && p.user != NSUserName() ? p.user : nil,
+         "\(p.threads) thread\(p.threads == 1 ? "" : "s")", "CPU time \(clock(p.time))"].compactMap { $0 }.joined(separator: " · ")
+    }
+
+    // One count, whole. place is where the program of a number is, and client the number of what it is at work for; without is the number of the top that is asked.
+    static func read(_ text: String, without: Int32 = -1, place: (Int32) -> String?, client: (Int32) -> Int32? = { _ in nil }) -> Activity? {
         func number(_ pattern: String) -> String? {
             guard let r = text.range(of: pattern, options: .regularExpression) else { return nil }
             return text[r].components(separatedBy: CharacterSet(charactersIn: "0123456789.BKMGT").inverted).first { $0.first?.isNumber == true }
         }
         guard let idle = number("[0-9.]+% idle").flatMap(Double.init), let used = number("PhysMem: [0-9.]+[BKMGT]").flatMap({ bytes($0) }),
               let unused = number("[0-9.]+[BKMGT] unused").flatMap({ bytes($0) }), let head = text.range(of: "PID +COMMAND.*\n", options: .regularExpression) else { return nil }
-        var all: [String: Program] = [:]
+        var seen: [(pid: Int32, path: String?, short: String, cpu: Double, memory: Double, time: Double, threads: Int, user: String)] = []
         for line in text[head.upperBound...].split(separator: "\n") {
-            // A name may have spaces in it: the number is the first of the line, and what is used the last two.
+            // A name may have spaces in it: the number is the first of the line, and what is said of it the last five: 20.5 380M+ 01:02.50 12/1 root.
             let part = line.split(separator: " ")
-            guard part.count >= 4, let pid = Int32(part[0]), pid != without, let cpu = Double(part[part.count - 2]), let memory = bytes(part[part.count - 1]) else { continue }
-            let short = part[1..<(part.count - 2)].joined(separator: " ")
-            let (id, name, app) = called(place(pid), short)
-            all[id, default: Program(id: id, name: name, app: app, cpu: 0, memory: 0, processes: 0)].cpu += cpu
-            all[id]!.memory += memory
+            let n = part.count
+            guard n >= 7, let pid = Int32(part[0]), pid != without, let cpu = Double(part[n - 5]), let memory = bytes(part[n - 4]) else { continue }
+            seen.append((pid, place(pid), part[1..<(n - 5)].joined(separator: " "), cpu, memory, seconds(part[n - 3]), Int(part[n - 2].prefix { $0 != "/" }) ?? 0, String(part[n - 1])))
+        }
+        let open = Set(seen.compactMap { $0.path.flatMap(opened) })
+        var all: [String: Program] = [:], most: [String: Double] = [:]
+        let names = Dictionary(seen.map { ($0.pid, called($0.path, $0.short, open)) }) { a, _ in a }
+        for one in seen {
+            let (id, name, app) = called(one.path, one.short, open)
+            all[id, default: Program(id: id, name: name, app: app, cpu: 0, memory: 0, processes: 0)].cpu += one.cpu
+            all[id]!.memory += one.memory
+            all[id]!.threads += one.threads
+            all[id]!.time += one.time
+            let rank = one.cpu + (app != nil && one.path.flatMap(opened) == id ? 1e9 : 0)
+            if rank > most[id] ?? -1 { most[id] = rank; all[id]!.pid = one.pid; all[id]!.user = one.user }
+            all[id]!.isSystem = app == nil && (one.pid == 0 || one.path.map { p in ["/System/", "/usr/", "/bin/", "/sbin/"].contains(where: p.hasPrefix) && !p.hasPrefix("/usr/local/") } ?? false)
+            if let of = client(one.pid).flatMap({ names[$0] }), of.id != id, !all[id]!.clients.contains(of.name) { all[id]!.clients.append(of.name) }
             all[id]!.processes += 1
         }
         return all.isEmpty ? nil : Activity(cpu: min(100, max(0, 100 - idle)), used: used, unused: unused, programs: Array(all.values))
     }
 
-    // /Applications/Discord.app/Contents/Frameworks/Discord Helper.app/… is Discord's: the outermost app it is in.
-    static func called(_ path: String?, _ short: String) -> (id: String, name: String, app: String?) {
+    // The apps a program is in, the outermost first.
+    private static func around(_ path: String) -> [String] {
+        var out: [String] = [], from = path.startIndex
+        while let r = path.range(of: ".app/", range: from..<path.endIndex) { out.append(String(path[..<r.upperBound].dropLast())); from = r.upperBound }
+        return out
+    }
+    // The app that is open, where this is its own program and not one it has with it.
+    private static func opened(_ path: String) -> String? {
+        around(path).last.flatMap { app in [app, app + "/Contents/MacOS"].contains((path as NSString).deletingLastPathComponent) ? app : nil }
+    }
+    // /Applications/Discord.app/Contents/Frameworks/Discord Helper.app/… is Discord's: the outermost app it is in that is
+    // open. What is only kept in an app, as the Swift compiler is in Xcode, goes by its own name while that app is not open.
+    static func called(_ path: String?, _ short: String, _ open: Set<String>) -> (id: String, name: String, app: String?) {
         guard let path, !path.isEmpty else { return (short, short, nil) }
-        if let r = path.range(of: ".app/") {
-            let app = String(path[..<r.upperBound].dropLast())
-            return (app, String((app as NSString).lastPathComponent.dropLast(4)), app)
-        }
+        let apps = around(path)
+        if let app = apps.first(where: open.contains) { return (app, String((app as NSString).lastPathComponent.dropLast(4)), app) }
         let name = (path as NSString).lastPathComponent
+        if let app = apps.last { return (name, name, app) }
         return (name, name.hasPrefix("com.apple.") ? String(name.dropFirst(10)) : name, nil)
     }
 }
@@ -99,7 +173,7 @@ struct Activity: Equatable {
         if Date().timeIntervalSince(ended) > 5 { now = nil }
         let process = Process(), out = Pipe()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/top")
-        process.arguments = ["-l", "0", "-s", "1", "-stats", "pid,command,cpu,mem"]
+        process.arguments = ["-l", "0", "-s", "1", "-stats", "pid,command,cpu,mem,time,th,user"]
         process.standardOutput = out
         process.standardError = FileHandle.nullDevice
         process.standardInput = FileHandle.nullDevice
@@ -126,6 +200,8 @@ struct Activity: Equatable {
     private final class Reader: @unchecked Sendable {
         private var text = "", counts = 0
         private var places: [Int32: String] = [:]
+        // As Activity Monitor has it. In no header, so looked for by name, and done without where it is not there.
+        private static let responsible = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "responsibility_get_pid_responsible_for_pid").map { unsafeBitCast($0, to: (@convention(c) (Int32) -> Int32).self) }
         func take(_ data: Data, of pid: Int32) -> Activity? {
             text += String(decoding: data, as: UTF8.self)
             // The one being written, from its first line.
@@ -133,7 +209,8 @@ struct Activity: Equatable {
             // The first has what has been used since the Mac was started, and not in this second.
             guard counts > 0, text.hasSuffix("\n"), let total = text.split(separator: " ", maxSplits: 2).dropFirst().first.flatMap({ Int($0) }),
                   let head = text.range(of: "PID +COMMAND.*\n", options: .regularExpression), text[head.upperBound...].count(where: { $0 == "\n" }) >= total else { return nil }
-            let count = Activity.read(text, without: pid) { self.place($0) }
+            var count = Activity.read(text, without: pid, place: { self.place($0) }, client: { Reader.responsible?($0) })
+            count?.graphics = Activity.graphicsNow()
             text = " "
             return count
         }

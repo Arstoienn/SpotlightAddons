@@ -221,7 +221,7 @@ struct CardFace: View {
 
     var body: some View {
         if let list = answer.list { CompletionFace(list: list, symbol: answer.symbol, rows: answer.shownRows).frame(height: answer.height) }
-        else if let order = answer.activity { ActivityFace(order: order, hint: answer.solution.approx ?? "", rows: answer.shownRows).frame(height: answer.height) } else { face }
+        else if let order = answer.activity { ActivityFace(order: order, hint: answer.solution.approx, rows: answer.shownRows).frame(height: answer.height, alignment: .top) } else { face }
     }
 
     private var face: some View {
@@ -363,7 +363,7 @@ struct CardText {
         guard let found = Solver.answer(typed) else { return nil }
         if let order = Activity.asked(typed) {
             let line = Command.parse(typed)
-            return CardText(solution: Solution(exact: found.solution.exact, approx: line?.solution.approx ?? "By app, updated every second; 100% is one of the \(ProcessInfo.processInfo.activeProcessorCount) cores"), symbol: found.symbol, activity: order)
+            return CardText(solution: Solution(exact: found.solution.exact, approx: line?.solution.approx), symbol: found.symbol, activity: order)
         }
         if Command.parse(typed) != nil { return CardText(solution: found.solution, verbatim: true, symbol: found.symbol) }
         if let l = Brew.asked(typed) != nil ? Lookup.parse(typed) : nil, l.verbatim { return CardText(solution: l.solution, input: t(l.asked), verbatim: true, symbol: l.symbol) }
@@ -442,7 +442,7 @@ struct CardText {
 
     var height: CGFloat {
         if list != nil { return CompletionFace.height(shownRows) }
-        if activity != nil { return ActivityFace.height(shownRows) }
+        if activity != nil { return ActivityFace.height(shownRows, hint: solution.approx != nil) }
         let inputHeight = input == nil ? 0 : self.inputHeight + 2
         let answerHeight = answer.map { tall($0, CardText.answerSize) } ?? (onTwoLines ? 43 : 27)
         let total = 20 + inputHeight + answerHeight + (solution.approx == nil ? 0 : 19)
